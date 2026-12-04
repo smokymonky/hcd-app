@@ -118,7 +118,10 @@ const DashboardPage = ({ user, onLogout }) => {
       .then((list) => {
         const ys = Array.from(new Set([...(Array.isArray(list) ? list : []), 2026])).map(Number).sort((a, b) => a - b);
         setYears(ys);
-        if (selectLatest) setSelectedYear(ys[ys.length - 1]);  // latest visible year
+        // Phase 2.5 FIX: do NOT auto-jump to the latest year. The default stays
+        // 2026 (the active plan) — the user switches years via the tabs. (This
+        // keeps the default byte-identical to the live 2026 plan, Rule 9.)
+        void selectLatest;
       })
       .catch(() => { /* non-fatal: keep [2026] */ });
     if (isAdminUser) {
@@ -134,9 +137,14 @@ const DashboardPage = ({ user, onLogout }) => {
   // Load from API for the selected year, update cache. The 2026 load uses the
   // legacy cache key (byte-identical to today); other years fetch fresh.
   useEffect(() => {
+    // Phase 2.5 FIX: cancellation so a slower earlier fetch (e.g. 2026) can't
+    // resolve AFTER a newer one (2027) and overwrite allData — each effect run
+    // applies ONLY its own selectedYear's result.
+    let cancelled = false;
     const loadFromAPI = async () => {
       try {
         const data = await activitiesAPI.getAll({ year: selectedYear });
+        if (cancelled) return;
         let items = [];
         if (data && data.activities) items = data.activities;
         else if (Array.isArray(data)) items = data;
@@ -146,12 +154,15 @@ const DashboardPage = ({ user, onLogout }) => {
         if (selectedYear === 2026) localStorage.setItem('hcd_activities_cache', JSON.stringify(items));
         setApiError(false);
       } catch (e) {
+        if (cancelled) return;
         console.log('API not available:', e.message);
         setApiError(true);
       }
+      if (cancelled) return;
       setDataLoaded(true);
     };
     loadFromAPI();
+    return () => { cancelled = true; };
   }, [selectedYear]);
 
   useEffect(() => { document.body.setAttribute('data-theme', theme); localStorage.setItem('hcd-theme', theme); }, [theme]);
