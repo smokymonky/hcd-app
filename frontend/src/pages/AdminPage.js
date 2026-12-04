@@ -48,6 +48,17 @@ const AdminPage = ({ user, onLogout }) => {
   const [editItem, setEditItem] = useState(null);
   const [showForm, setShowForm] = useState(false);
   const [formType, setFormType] = useState('');
+  // Phase 2.5 FIX: year list for the New Activity form (inline authed fetch so
+  // api.js stays untouched; mirrors DashboardPage). Always includes 2026.
+  const [activityYears, setActivityYears] = useState([2026]);
+  useEffect(() => {
+    const API_URL = process.env.REACT_APP_API_URL || 'https://hcd-app.up.railway.app/api';
+    const token = localStorage.getItem('hcd_token');
+    fetch(`${API_URL}/activities/stats/years`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list) => setActivityYears(Array.from(new Set([...(Array.isArray(list) ? list : []), 2026])).map(Number).sort((a, b) => a - b)))
+      .catch(() => { /* non-fatal: keep [2026] */ });
+  }, []);
   const [message, setMessage] = useState({ text: '', type: '' });
   const [loading, setLoading] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
@@ -132,7 +143,7 @@ const AdminPage = ({ user, onLogout }) => {
   const handleCreateActivity = () => {
     setEditItem({
       activity: '', owner: 'OP', category: 'Activities/Programs/Projects',
-      subcategory: '', status: 'Scheduled', dueDates: [], monthStatus: {}, description: '', notes: ''
+      subcategory: '', status: 'Scheduled', dueDates: [], monthStatus: {}, description: '', notes: '', year: 2026
     });
     setFormType('create-activity');
     setShowForm(true);
@@ -157,6 +168,7 @@ const AdminPage = ({ user, onLogout }) => {
       month_status: editItem.monthStatus || {},
       description: editItem.description || '',
       notes: editItem.notes || '',
+      year: (editItem.year == null || editItem.year === '') ? 2026 : parseInt(editItem.year, 10),
     };
     try {
       if (formType === 'create-activity') {
@@ -697,11 +709,19 @@ const AdminPage = ({ user, onLogout }) => {
                       </select>
                     </div>
                   </div>
-                  <div style={S.field}>
-                    <label style={S.fieldLabel}>Status</label>
-                    <select style={S.fieldInput} value={editItem.status || 'Scheduled'} onChange={e => setEditItem({...editItem, status: e.target.value})}>
-                      {statusOptions.map(s => <option key={s} value={s}>{s}</option>)}
-                    </select>
+                  <div style={S.fieldRow}>
+                    <div style={S.field}>
+                      <label style={S.fieldLabel}>Status</label>
+                      <select style={S.fieldInput} value={editItem.status || 'Scheduled'} onChange={e => setEditItem({...editItem, status: e.target.value})}>
+                        {statusOptions.map(s => <option key={s} value={s}>{s}</option>)}
+                      </select>
+                    </div>
+                    <div style={S.field}>
+                      <label style={S.fieldLabel}>Year *</label>
+                      <select style={S.fieldInput} value={String(editItem.year || 2026)} onChange={e => setEditItem({...editItem, year: parseInt(e.target.value, 10)})}>
+                        {Array.from(new Set([...activityYears, 2026, ...(editItem.year ? [editItem.year] : [])])).map(Number).sort((a,b)=>a-b).map(y => <option key={y} value={y}>{y}</option>)}
+                      </select>
+                    </div>
                   </div>
                   <div style={S.field}>
                     <label style={S.fieldLabel}>Due Dates (click months)</label>
