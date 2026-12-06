@@ -27,8 +27,30 @@ function sortActivities(items) {
   });
 }
 
+// Phase 2.5 RESTRUCTURE: year registry helpers (inline authed fetch so
+// services/api.js stays untouched; mirrors DashboardPage). The year endpoints
+// already exist: GET /activities/stats/years (?includeHidden=true for admin),
+// POST/PUT/DELETE /activities/stats/years[/:year].
+const API_BASE = process.env.REACT_APP_API_URL || 'https://hcd-app.up.railway.app/api';
+function yearsAuth(path, opts = {}) {
+  const token = localStorage.getItem('hcd_token');
+  return fetch(`${API_BASE}/activities/stats/years${path}`, {
+    ...opts,
+    headers: { ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  });
+}
+// The GET returns either an array of year NUMBERS (plain) or an array of
+// {year,is_hidden,hasActivities} (admin includeHidden). Normalize to rows.
+function normalizeYears(data) {
+  if (!Array.isArray(data)) return [];
+  return data.map((d) => (d && typeof d === 'object')
+    ? { year: Number(d.year), is_hidden: !!d.is_hidden, hasActivities: d.hasActivities !== false }
+    : { year: Number(d), is_hidden: false, hasActivities: true });
+}
+
 const AdminPage = ({ user, onLogout }) => {
   const navigate = useNavigate();
+  const isAdmin = user && String(user.role || '').toLowerCase() === 'admin';
   // 8a-3: allow deep-linking to a tab via ?tab=dashboards (from the Hub button).
   const initialTab = (() => {
     try {
@@ -48,17 +70,38 @@ const AdminPage = ({ user, onLogout }) => {
   const [editItem, setEditItem] = useState(null);
   const [showForm, setShowForm] = useState(false);
   const [formType, setFormType] = useState('');
-  // Phase 2.5 FIX: year list for the New Activity form (inline authed fetch so
-  // api.js stays untouched; mirrors DashboardPage). Always includes 2026.
-  const [activityYears, setActivityYears] = useState([2026]);
-  useEffect(() => {
-    const API_URL = process.env.REACT_APP_API_URL || 'https://hcd-app.up.railway.app/api';
-    const token = localStorage.getItem('hcd_token');
-    fetch(`${API_URL}/activities/stats/years`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
-      .then((r) => (r.ok ? r.json() : []))
-      .then((list) => setActivityYears(Array.from(new Set([...(Array.isArray(list) ? list : []), 2026])).map(Number).sort((a, b) => a - b)))
-      .catch(() => { /* non-fatal: keep [2026] */ });
-  }, []);
+  // Phase 2.5 RESTRUCTURE: the Activities tab is now YEAR-SCOPED and hosts year
+  // management. `adminYear` = the year currently in view (remembered within the
+  // session via the same 'hcd_selected_year' key the dashboard uses, floor
+  // 2026 — so Admin↔Dashboard stay in sync). `yearRows` = the registry
+  // [{year,is_hidden,hasActivities}] (admin sees hidden too).
+  const [adminYear, setAdminYear] = useState(() => {
+    try {
+      const s = parseInt(sessionStorage.getItem('hcd_selected_year'), 10);
+      if (Number.isInteger(s) && s >= 2000 && s <= 2100) return s;
+    } catch (e) {}
+    return 2026;
+  });
+  const [yearRows, setYearRows] = useState([{ year: 2026, is_hidden: false, hasActivities: true }]);
+  const loadYears = React.useCallback(async () => {
+    try {
+      const r = await yearsAuth(isAdmin ? '?includeHidden=true' : '');
+      const data = r.ok ? await r.json() : [];
+      const rows = normalizeYears(data);
+      if (!rows.some((x) => x.year === 2026)) rows.push({ year: 2026, is_hidden: false, hasActivities: true });
+      rows.sort((a, b) => a.year - b.year);
+      setYearRows(rows);
+    } catch (e) { /* non-fatal: keep current rows */ }
+  }, [isAdmin]);
+  useEffect(() => { loadYears(); }, [loadYears]);
+  // Switch the Activities-tab year AND remember it for the session (keeps the
+  // dashboard in sync on return).
+  const changeAdminYear = (y) => {
+    const yy = parseInt(y, 10);
+    if (!Number.isInteger(yy)) return;
+    setAdminYear(yy);
+    try { sessionStorage.setItem('hcd_selected_year', String(yy)); } catch (e) {}
+  };
   const [message, setMessage] = useState({ text: '', type: '' });
   const [loading, setLoading] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
@@ -100,6 +143,12 @@ const AdminPage = ({ user, onLogout }) => {
     loadUsers();
   }, [activeTab]);
 
+  // Phase 2.5 RESTRUCTURE: re-scope the activities list whenever the viewed
+  // year changes (each year standalone).
+  useEffect(() => {
+    loadActivities();
+  }, [adminYear]);
+
   // Map API fields to frontend fields
   const mapActivity = (a) => ({
     ...a,
@@ -110,13 +159,18 @@ const AdminPage = ({ user, onLogout }) => {
 
   const loadActivities = async () => {
     try {
-      const data = await activitiesAPI.getAll();
+      // Phase 2.5 RESTRUCTURE: year-scoped — fetch ONLY the viewed year so the
+      // list + the 'Activities (N)' count reflect that year alone.
+      const data = await activitiesAPI.getAll({ year: adminYear });
       let items = [];
       if (data && data.activities) items = data.activities;
       else if (Array.isArray(data)) items = data;
-      if (items.length > 0) {
-        setActivities(sortActivities(items.map(mapActivity)));
-        // Update dashboard cache with fresh data
+      // Always set (even when empty) so switching to an empty year clears the
+      // list instead of showing the previous year's rows.
+      setActivities(sortActivities(items.map(mapActivity)));
+      // Keep the dashboard's 2026 cache fresh — but ONLY for 2026, never
+      // overwrite it with another year's data (Rule 4 / Rule 9).
+      if (Number(adminYear) === 2026) {
         localStorage.setItem('hcd_activities_cache', JSON.stringify(items));
       }
     } catch (e) {
@@ -143,11 +197,49 @@ const AdminPage = ({ user, onLogout }) => {
   const handleCreateActivity = () => {
     setEditItem({
       activity: '', owner: 'OP', category: 'Activities/Programs/Projects',
-      subcategory: '', status: 'Scheduled', dueDates: [], monthStatus: {}, description: '', notes: '', year: 2026
+      // Phase 2.5 RESTRUCTURE: default the new activity's year to the year
+      // currently in view (not hardcoded 2026), so it lands where expected.
+      subcategory: '', status: 'Scheduled', dueDates: [], monthStatus: {}, description: '', notes: '', year: adminYear
     });
     setFormType('create-activity');
     setShowForm(true);
   };
+
+  // Phase 2.5 RESTRUCTURE: year management (moved here from the dashboard).
+  // Reuses the same server guards (2026 protected, empty-only delete) and
+  // surfaces every outcome via showMessage (Rule 5 — no silent handling).
+  async function handleAddYear() {
+    const last = yearRows.length ? yearRows[yearRows.length - 1].year : 2026;
+    const input = window.prompt('Add a year (2000–2100):', String(last + 1));
+    if (input === null) return;
+    const y = parseInt(input, 10);
+    if (!Number.isInteger(y) || y < 2000 || y > 2100) { showMessage('Enter a valid year between 2000 and 2100.', 'error'); return; }
+    try {
+      const r = await yearsAuth('', { method: 'POST', body: JSON.stringify({ year: y }) });
+      if (!r.ok) { const e = await r.json().catch(() => ({})); showMessage(e.error || 'Could not add year.', 'error'); return; }
+      await loadYears();
+      changeAdminYear(y);
+      showMessage(`Year ${y} added.`);
+    } catch (e) { showMessage('Could not add year.', 'error'); }
+  }
+  async function toggleHideYear(y, hide) {
+    try {
+      const r = await yearsAuth(`/${y}`, { method: 'PUT', body: JSON.stringify({ is_hidden: hide }) });
+      if (!r.ok) { const er = await r.json().catch(() => ({})); showMessage(er.error || 'Could not change visibility.', 'error'); return; }
+      await loadYears();
+      showMessage(`Year ${y} ${hide ? 'hidden' : 'unhidden'}.`);
+    } catch (e) { showMessage('Could not change visibility.', 'error'); }
+  }
+  async function deleteYear(y) {
+    if (!window.confirm(`Delete year ${y}? (Only empty years can be deleted.)`)) return;
+    try {
+      const r = await yearsAuth(`/${y}`, { method: 'DELETE' });
+      if (!r.ok) { const er = await r.json().catch(() => ({})); showMessage(er.error || 'Could not delete year.', 'error'); return; }
+      if (adminYear === y) changeAdminYear(2026);
+      await loadYears();
+      showMessage(`Year ${y} deleted.`);
+    } catch (e) { showMessage('Could not delete year.', 'error'); }
+  }
 
   const handleEditActivity = (item) => {
     setEditItem({ ...item });
@@ -410,6 +502,36 @@ const AdminPage = ({ user, onLogout }) => {
             <h3 style={{color:'var(--text-primary)',fontSize:'16px'}}>Manage Activities</h3>
             <button className="btn-export" onClick={handleCreateActivity}>+ New Activity</button>
           </div>
+          {/* Phase 2.5 RESTRUCTURE: year scope + management. The selector scopes
+              the list below to one year; admins can add / hide / unhide / delete
+              years here (2026 is protected; empty-only delete). */}
+          {(() => {
+            const curRow = yearRows.find((r) => r.year === adminYear) || { year: adminYear, is_hidden: false, hasActivities: true };
+            return (
+              <div style={{display:'flex',gap:'8px',padding:'4px 16px 0',flexWrap:'wrap',alignItems:'center'}}>
+                <span style={{fontSize:13,color:'var(--text-light)',fontWeight:600}}>Year</span>
+                <select value={String(adminYear)} onChange={(e)=>changeAdminYear(e.target.value)} style={S.adminFilter}>
+                  {yearRows.map((r) => <option key={r.year} value={r.year}>{r.year}{r.is_hidden ? ' (hidden)' : ''}</option>)}
+                </select>
+                {isAdmin && (
+                  <>
+                    <button onClick={handleAddYear} title="Add a year"
+                      style={{...S.adminFilter, cursor:'pointer', fontWeight:600, color:'#F3C036', border:'1px solid rgba(243,192,54,0.4)'}}>+ Add year</button>
+                    {curRow.year !== 2026 && (
+                      <button onClick={()=>toggleHideYear(curRow.year, !curRow.is_hidden)} title={curRow.is_hidden ? 'Unhide this year (show on the dashboard)' : 'Hide this year from the dashboard'}
+                        style={{...S.adminFilter, cursor:'pointer', fontWeight:600}}>{curRow.is_hidden ? '◡ Unhide' : '◠ Hide'}</button>
+                    )}
+                    {curRow.year !== 2026 && !curRow.hasActivities && (
+                      <button onClick={()=>deleteYear(curRow.year)} title="Delete this empty year"
+                        style={{...S.adminFilter, cursor:'pointer', fontWeight:600, color:'#ef4444', border:'1px solid rgba(239,68,68,0.3)'}}>✕ Delete</button>
+                    )}
+                    {curRow.is_hidden && <span style={{fontSize:11,color:'var(--text-light)'}}>Hidden from the dashboard</span>}
+                    {curRow.year !== 2026 && curRow.hasActivities && <span style={{fontSize:11,color:'var(--text-light)'}}>Has activities — empty it to delete</span>}
+                  </>
+                )}
+              </div>
+            );
+          })()}
           {/* Admin Filters */}
           <div style={{display:'flex',gap:'8px',padding:'12px 16px',flexWrap:'wrap',alignItems:'center'}}>
             <input type="text" placeholder="🔍 Search activities..." value={adminSearch} onChange={e=>setAdminSearch(e.target.value)}
@@ -719,7 +841,7 @@ const AdminPage = ({ user, onLogout }) => {
                     <div style={S.field}>
                       <label style={S.fieldLabel}>Year *</label>
                       <select style={S.fieldInput} value={String(editItem.year || 2026)} onChange={e => setEditItem({...editItem, year: parseInt(e.target.value, 10)})}>
-                        {Array.from(new Set([...activityYears, 2026, ...(editItem.year ? [editItem.year] : [])])).map(Number).sort((a,b)=>a-b).map(y => <option key={y} value={y}>{y}</option>)}
+                        {Array.from(new Set([...yearRows.map(r => r.year), 2026, ...(editItem.year ? [editItem.year] : [])])).map(Number).sort((a,b)=>a-b).map(y => <option key={y} value={y}>{y}</option>)}
                       </select>
                     </div>
                   </div>
