@@ -87,9 +87,17 @@ const DashboardPage = ({ user, onLogout }) => {
   const [apiError, setApiError] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [collapsedCats, setCollapsedCats] = useState({});
-  // Phase 2.5: multi-year. Default 2026 so the first paint is byte-identical to
-  // today; `years` populates from the DB (always includes 2026).
-  const [selectedYear, setSelectedYear] = useState(2026);
+  // Phase 2.5: multi-year. The selected year is REMEMBERED within a browser
+  // session (sessionStorage) so Dashboard→Admin→Dashboard keeps your year. A
+  // brand-new session has no stored value → first paint is 2026, byte-identical
+  // to the live plan (Rule 9). `years` populates from the DB (always incl 2026).
+  const [selectedYear, setSelectedYear] = useState(() => {
+    try {
+      const stored = parseInt(sessionStorage.getItem('hcd_selected_year'), 10);
+      if (Number.isInteger(stored) && stored >= 2000 && stored <= 2100) return stored;
+    } catch (e) {}
+    return 2026;
+  });
   const [years, setYears] = useState([2026]);
 
   useEffect(() => {
@@ -98,10 +106,10 @@ const DashboardPage = ({ user, onLogout }) => {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Phase 2.5 FIX+: year registry. `years` = VISIBLE years (plan tabs, everyone).
-  // `yearMeta` = admin management list [{year,is_hidden,hasActivities}].
+  // Phase 2.5 RESTRUCTURE: the dashboard is now VIEW-ONLY for years — it lists
+  // the VISIBLE years as switch tabs and exports the selected year. All year
+  // MANAGEMENT (add / hide / unhide / delete) moved to the Admin panel.
   // Inline authed fetch (mirrors services/api.js) so api.js stays untouched.
-  const [yearMeta, setYearMeta] = useState([]);
   const API_BASE = process.env.REACT_APP_API_URL || 'https://hcd-app.up.railway.app/api';
   const authFetch = useCallback((path, opts = {}) => {
     const token = localStorage.getItem('hcd_token');
@@ -111,28 +119,28 @@ const DashboardPage = ({ user, onLogout }) => {
     });
   }, [API_BASE]);
 
-  const loadYears = useCallback((selectLatest) => {
-    const isAdminUser = user && String(user.role || '').toLowerCase() === 'admin';
+  const loadYears = useCallback(() => {
     authFetch('')
       .then((r) => (r.ok ? r.json() : []))
       .then((list) => {
         const ys = Array.from(new Set([...(Array.isArray(list) ? list : []), 2026])).map(Number).sort((a, b) => a - b);
         setYears(ys);
-        // Phase 2.5 FIX: do NOT auto-jump to the latest year. The default stays
-        // 2026 (the active plan) — the user switches years via the tabs. (This
-        // keeps the default byte-identical to the live 2026 plan, Rule 9.)
-        void selectLatest;
+        // If the remembered/selected year is no longer VISIBLE (hidden or
+        // deleted by an admin), fall back to 2026 (the active plan). The default
+        // never auto-jumps to the latest year — Rule 9.
+        setSelectedYear((cur) => (ys.includes(cur) ? cur : 2026));
       })
       .catch(() => { /* non-fatal: keep [2026] */ });
-    if (isAdminUser) {
-      authFetch('?includeHidden=true')
-        .then((r) => (r.ok ? r.json() : []))
-        .then((rows) => setYearMeta(Array.isArray(rows) ? rows : []))
-        .catch(() => { /* non-fatal */ });
-    }
-  }, [authFetch, user]);
+  }, [authFetch]);
 
-  useEffect(() => { loadYears(true); }, [loadYears]);
+  useEffect(() => { loadYears(); }, [loadYears]);
+
+  // Remember the selected year for THIS browser session only (sessionStorage,
+  // not localStorage) so a brand-new session still first-paints 2026 (Rule 9),
+  // while Dashboard↔Admin navigation within a session keeps the chosen year.
+  useEffect(() => {
+    try { sessionStorage.setItem('hcd_selected_year', String(selectedYear)); } catch (e) {}
+  }, [selectedYear]);
 
   // Load from API for the selected year, update cache. The 2026 load uses the
   // legacy cache key (byte-identical to today); other years fetch fresh.
@@ -214,43 +222,8 @@ const DashboardPage = ({ user, onLogout }) => {
   const upcoming = filteredData.filter(i => i.dueDates.includes(cm) || i.dueDates.includes(nm)).length;
 
   const canExportPDF = user && ['admin','Admin','hr_director','HR Director','esmd','ceo'].includes(user.role);
-  // Phase 2.5: admin may add ANY year (past/future) as a new tab (client-side;
-  // it persists once an activity is created in that year).
-  const isAdmin = user && String(user.role || '').toLowerCase() === 'admin';
-  // Add a year → register it (persists), refetch, switch to it.
-  async function handleAddYear() {
-    const input = window.prompt('Add a year (2000–2100):', String((years[years.length - 1] || 2026) + 1));
-    if (input === null) return;
-    const y = parseInt(input, 10);
-    if (!Number.isInteger(y) || y < 2000 || y > 2100) { window.alert('Enter a valid year between 2000 and 2100.'); return; }
-    try {
-      const r = await authFetch('', { method: 'POST', body: JSON.stringify({ year: y }) });
-      if (!r.ok) { const e = await r.json().catch(() => ({})); window.alert(e.error || 'Could not add year.'); return; }
-      loadYears(false);
-      setSelectedYear(y);
-    } catch (e) { window.alert('Could not add year.'); }
-  }
-  // Hide / unhide a year (2026 protected on the server).
-  async function toggleHideYear(y, hide, e) {
-    if (e) e.stopPropagation();
-    try {
-      const r = await authFetch(`/${y}`, { method: 'PUT', body: JSON.stringify({ is_hidden: hide }) });
-      if (!r.ok) { const er = await r.json().catch(() => ({})); window.alert(er.error || 'Could not change visibility.'); return; }
-      if (hide && selectedYear === y) setSelectedYear(2026);  // leave a now-hidden year
-      loadYears(false);
-    } catch (err) { window.alert('Could not change visibility.'); }
-  }
-  // Delete a year (empty + not 2026; guarded on the server).
-  async function deleteYear(y, e) {
-    if (e) e.stopPropagation();
-    if (!window.confirm(`Delete year ${y}? (Only empty years can be deleted.)`)) return;
-    try {
-      const r = await authFetch(`/${y}`, { method: 'DELETE' });
-      if (!r.ok) { const er = await r.json().catch(() => ({})); window.alert(er.error || 'Could not delete year.'); return; }
-      if (selectedYear === y) setSelectedYear(2026);
-      loadYears(false);
-    } catch (err) { window.alert('Could not delete year.'); }
-  }
+  // Phase 2.5 RESTRUCTURE: year ADD / HIDE / UNHIDE / DELETE live in the Admin
+  // panel now. The dashboard only switches + exports the visible years.
 
   // Mobile: format due dates with status icons
   const getMobileDue = (item) => {
@@ -323,48 +296,25 @@ const DashboardPage = ({ user, onLogout }) => {
           <div className="header-divider" />
           <div className="header-title">
             <h1>HCD Annual Plan {selectedYear}</h1>
-            {/* Phase 2.5 FIX+: year tabs. Admins see ALL years (hidden greyed +
-                hide/unhide + delete); non-admins see only visible years. */}
+            {/* Phase 2.5 RESTRUCTURE: view-only year tabs (switch + export). All
+                year management is in Admin → Activities now. Everyone sees the
+                VISIBLE years. */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-              {(isAdmin ? (yearMeta.length ? yearMeta : years.map((y) => ({ year: y, is_hidden: false, hasActivities: true }))) : years.map((y) => ({ year: y, is_hidden: false, hasActivities: true }))).map((ym) => {
-                const y = ym.year;
+              {years.map((y) => {
                 const sel = y === selectedYear;
-                const hidden = !!ym.is_hidden;
-                const protectedYear = (y === 2026);
                 return (
-                  <span key={y} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-                    <button
-                      type="button" onClick={() => setSelectedYear(y)}
-                      title={hidden ? `${y} (hidden)` : String(y)}
-                      style={{
-                        padding: '5px 13px', borderRadius: 7, cursor: 'pointer', fontFamily: 'Inter, sans-serif',
-                        fontSize: 12.5, fontWeight: 700, opacity: hidden ? 0.5 : 1,
-                        background: sel ? 'var(--gold, #F3C036)' : 'rgba(255,255,255,0.05)',
-                        color: sel ? '#1a1028' : 'var(--text-light, rgba(255,255,255,0.6))',
-                        border: sel ? '1px solid var(--gold, #F3C036)' : (hidden ? '1px dashed rgba(255,255,255,0.25)' : '1px solid rgba(255,255,255,0.12)'),
-                      }}
-                    >{y}{hidden ? ' · hidden' : ''}</button>
-                    {isAdmin && !protectedYear && (
-                      <>
-                        <button type="button" title={hidden ? 'Unhide' : 'Hide'} onClick={(e) => toggleHideYear(y, !hidden, e)}
-                          style={{ padding: '4px 6px', borderRadius: 6, cursor: 'pointer', background: 'transparent', border: '1px solid rgba(255,255,255,0.12)', color: 'var(--text-light, rgba(255,255,255,0.5))', fontSize: 11 }}
-                        >{hidden ? '◡' : '◠'}</button>
-                        {!ym.hasActivities && (
-                          <button type="button" title="Delete empty year" onClick={(e) => deleteYear(y, e)}
-                            style={{ padding: '4px 6px', borderRadius: 6, cursor: 'pointer', background: 'transparent', border: '1px solid rgba(239,68,68,0.3)', color: '#ef4444', fontSize: 11 }}
-                          >✕</button>
-                        )}
-                      </>
-                    )}
-                  </span>
+                  <button
+                    key={y} type="button" onClick={() => setSelectedYear(y)} title={String(y)}
+                    style={{
+                      padding: '5px 13px', borderRadius: 7, cursor: 'pointer', fontFamily: 'Inter, sans-serif',
+                      fontSize: 12.5, fontWeight: 700,
+                      background: sel ? 'var(--gold, #F3C036)' : 'rgba(255,255,255,0.05)',
+                      color: sel ? '#1a1028' : 'var(--text-light, rgba(255,255,255,0.6))',
+                      border: sel ? '1px solid var(--gold, #F3C036)' : '1px solid rgba(255,255,255,0.12)',
+                    }}
+                  >{y}</button>
                 );
               })}
-              {isAdmin && (
-                <button
-                  type="button" onClick={handleAddYear} title="Add a year"
-                  style={{ padding: '5px 11px', borderRadius: 7, cursor: 'pointer', fontFamily: 'Inter, sans-serif', fontSize: 12.5, fontWeight: 700, background: 'transparent', color: 'var(--gold, #F3C036)', border: '1px dashed rgba(243,192,54,0.5)' }}
-                >+ Add year</button>
-              )}
             </div>
           </div>
         </div>
