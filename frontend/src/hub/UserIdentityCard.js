@@ -57,7 +57,7 @@ const styles = {
     width: 36,
     height: 36,
     borderRadius: 8,
-    background: 'linear-gradient(135deg, #F3C036, #ec4899)',
+    background: '#F3C036',          // RESTYLE: solid gold per the design doc
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
