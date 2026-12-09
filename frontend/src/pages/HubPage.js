@@ -6,8 +6,9 @@ import {
   buildCategoryChildren,
   buildLevel1Tiles,
   getShellEntry,
+  getHubTheme,
 } from '../config/moduleConfig';
-import { dashboardsAPI } from '../services/api';
+import { dashboardsAPI, workflowAPI } from '../services/api';
 import HubTile from '../hub/HubTile';
 import UserIdentityCard from '../hub/UserIdentityCard';
 import AccessDeniedModal from '../hub/AccessDeniedModal';
@@ -22,6 +23,10 @@ import AccessDeniedModal from '../hub/AccessDeniedModal';
 // N-level future support: add /hub/:categoryId/:childId etc. and the
 // same component pattern extends without rewriting state machinery.
 // React Router params are the navigation stack; no pageStack state needed.
+//
+// RESTYLE (01_Login___Hub.dc.html): plum + gold, dark/light theme (no longer
+// forced dark). All DB-driven topology, access filtering, drilldown, admin
+// "+ New Dashboard", AccessDeniedModal and UserIdentityCard are UNCHANGED.
 // =============================================
 
 export default function HubPage({ user, onLogout }) {
@@ -38,6 +43,9 @@ export default function HubPage({ user, onLogout }) {
   // Access denied modal state
   const [deniedTile, setDeniedTile] = useState(null);
 
+  // RESTYLE: My Inbox "N awaiting" badge count (GET /workflow/my-inbox length).
+  const [inboxCount, setInboxCount] = useState(0);
+
   // MOBILE — canonical isMobile pattern (layout-only).
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   useEffect(() => {
@@ -46,10 +54,15 @@ export default function HubPage({ user, onLogout }) {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Theme setup (matches LoginPage / DashboardPage)
+  // RESTYLE: honor the saved theme (shared 'hcd-theme' key with the dashboard)
+  // instead of forcing dark. Dark + light both supported.
+  const [theme, setTheme] = useState(() => localStorage.getItem('hcd-theme') || 'dark');
   useEffect(() => {
-    document.body.setAttribute('data-theme', 'dark');
-  }, []);
+    document.body.setAttribute('data-theme', theme);
+    localStorage.setItem('hcd-theme', theme);
+  }, [theme]);
+  const light = theme === 'light';
+  const k = getHubTheme(light);
 
   // Fetch user's module access on mount.
   // Cache-first per Rule 4: optimistically use last-known result while
@@ -87,6 +100,19 @@ export default function HubPage({ user, onLogout }) {
         if (cancelled) return;
         // Non-fatal: fall back to my-access-only rendering (old behavior).
         console.error('[Hub] /api/dashboards/modules failed (non-fatal):', err);
+      });
+
+    // RESTYLE: inbox count for the "N awaiting" badge. Non-fatal (cosmetic) —
+    // mirrors the dbModules fetch pattern; a failure just hides the badge.
+    workflowAPI.getMyInbox()
+      .then((data) => {
+        if (cancelled) return;
+        const list = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
+        setInboxCount(list.length);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error('[Hub] /api/workflow/my-inbox failed (non-fatal):', err);
       });
 
     // Always refresh from server
@@ -131,10 +157,10 @@ export default function HubPage({ user, onLogout }) {
   const level1Tiles = useMemo(() => buildLevel1Tiles(), []);
   const level2Tiles = useMemo(() => {
     if (!categoryEntry) return [];
-    const isAdmin = !!(user && String(user.role || '').toLowerCase() === 'admin');
+    const isAdminUser = !!(user && String(user.role || '').toLowerCase() === 'admin');
     // Pass dbModules only once loaded; until then (or on failure) buildCategoryChildren
     // falls back to the my-access-only path — identical to pre-8a-2 behavior.
-    return buildCategoryChildren(categoryEntry.id, apiModules || [], dbModules || undefined, isAdmin);
+    return buildCategoryChildren(categoryEntry.id, apiModules || [], dbModules || undefined, isAdminUser);
   }, [categoryEntry, apiModules, dbModules, user]);
 
   // Permission resolution per tile.
@@ -189,124 +215,139 @@ export default function HubPage({ user, onLogout }) {
 
   // Render
   const isAdmin = user && user.role && user.role.toLowerCase() === 'admin';
+  const firstName = (user && user.name ? String(user.name).trim().split(/\s+/)[0] : '') || 'there';
+  const styles = hubStyles(k);
+
+  // Badge count per tile (My Inbox only).
+  const tileBadge = (tile) => (tile.id === 'my_inbox' ? inboxCount : 0);
 
   return (
     <div style={styles.stage}>
-      {/* Ambient orbs */}
-      <div style={styles.orb1} />
-      <div style={styles.orb2} />
-      <div style={styles.orb3} />
       <style>{`
         @keyframes hubFloat1 { 0%,100% { transform: translate(0,0);} 50% { transform: translate(30px,-20px);} }
         @keyframes hubFloat2 { 0%,100% { transform: translate(0,0);} 50% { transform: translate(-20px,30px);} }
         @keyframes hubFadeInUp { from { opacity:0; transform: translateY(20px);} to { opacity:1; transform: translateY(0);} }
-        @keyframes hubFadeIn { from { opacity:0; } to { opacity:1; } }
       `}</style>
 
-      {/* Top strip: logo + user identity + logout */}
-      <div style={{ ...styles.topStrip, ...(isMobile ? styles.topStripMobile : {}) }}>
+      {/* ===== Dark header bar (plum in both themes) ===== */}
+      <div style={{ ...styles.headerBar, ...(isMobile ? styles.headerBarMobile : {}) }}>
         <svg viewBox="0 0 180 50" style={styles.logo}>
           <text x="0" y="28" fontFamily="Inter, sans-serif" fontSize="18" fontWeight="600" fill="#ffffff">Abdul Latif Jameel</text>
           <text x="0" y="44" fontFamily="Inter, sans-serif" fontSize="12" fontWeight="500" fill="rgba(255,255,255,0.5)">FINANCE</text>
         </svg>
-        <div style={{ ...styles.topRight, ...(isMobile ? styles.topRightMobile : {}) }}>
+        <div style={{ ...styles.headerRight, ...(isMobile ? styles.headerRightMobile : {}) }}>
           <UserIdentityCard user={user} />
+          <button type="button" style={styles.themeToggle} onClick={() => setTheme((v) => (v === 'dark' ? 'light' : 'dark'))}
+            title={light ? 'Switch to dark' : 'Switch to light'} aria-label="Toggle theme">
+            {light ? '☀️' : '🌙'}
+          </button>
           <button type="button" style={styles.logoutBtn} onClick={handleLogout}
             onMouseEnter={(e) => Object.assign(e.currentTarget.style, styles.logoutBtnHover)}
-            onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'rgba(255,255,255,0.6)'; e.currentTarget.style.borderColor = 'rgba(255,255,255,0.1)'; }}>
+            onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'rgba(255,255,255,0.7)'; e.currentTarget.style.borderColor = 'rgba(255,255,255,0.14)'; }}>
             Logout
           </button>
         </div>
       </div>
 
-      {/* Optional API error banner (Rule 5 — visible error) */}
-      {apiError && (
-        <div style={styles.errorBanner}>
-          Couldn&apos;t refresh module access. Showing last-known. <span style={styles.errorDetail}>({apiError})</span>
-        </div>
-      )}
+      {/* ===== Content ===== */}
+      <div style={{ ...styles.content, ...(isMobile ? styles.contentMobile : {}) }}>
+        <div style={styles.orbGold} />
+        <div style={styles.orbViolet} />
 
-      {/* LEVEL 1 */}
-      {!isCategoryView && (
-        <div style={styles.fadeIn}>
-          <div style={{ ...styles.grid, ...styles.gridLevel1, ...(isMobile ? styles.gridMobile : {}) }}>
-            {level1Tiles.map((tile) => (
-              <HubTile
-                key={tile.id}
-                tile={tile}
-                locked={isTileLocked(tile)}
-                onClick={handleTileClick}
-              />
-            ))}
+        {/* Optional API error banner (Rule 5 — visible error) */}
+        {apiError && (
+          <div style={styles.errorBanner}>
+            Couldn&apos;t refresh module access. Showing last-known. <span style={styles.errorDetail}>({apiError})</span>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* LEVEL 2 */}
-      {isCategoryView && categoryEntry && (
-        <div style={styles.fadeIn}>
-          <div style={{ ...styles.l2Header, ...(isMobile ? styles.l2HeaderMobile : {}) }}>
-            <div style={styles.breadcrumb}>
-              <a onClick={goLevel1} style={styles.breadcrumbLink}
-                onMouseEnter={(e) => Object.assign(e.currentTarget.style, styles.breadcrumbLinkHover)}
-                onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'rgba(255,255,255,0.7)'; }}>
-                <svg width="12" height="12" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18"/>
-                </svg>
-                Hub
-              </a>
-              <span style={styles.breadcrumbSep}>/</span>
-              <span style={styles.breadcrumbCurrent}>{categoryEntry.title}</span>
+        {/* LEVEL 1 */}
+        {!isCategoryView && (
+          <div style={styles.fadeIn}>
+            <div style={{ ...styles.hero, ...(isMobile ? styles.heroMobile : {}) }}>
+              <div style={styles.eyebrow}>Human Capital Hub</div>
+              <div style={styles.welcome}>Welcome back, {firstName}</div>
             </div>
-            <div style={styles.l2TitleRow}>
-              <div>
-                <div style={styles.l2Title}>{categoryEntry.title}</div>
+            <div style={{ ...styles.grid, ...styles.gridLevel1, ...(isMobile ? styles.gridMobile : {}) }}>
+              {level1Tiles.map((tile) => (
+                <HubTile
+                  key={tile.id}
+                  tile={tile}
+                  locked={isTileLocked(tile)}
+                  onClick={handleTileClick}
+                  k={k}
+                  badge={tileBadge(tile)}
+                  mobile={isMobile}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* LEVEL 2 */}
+        {isCategoryView && categoryEntry && (
+          <div style={styles.fadeIn}>
+            <div style={{ ...styles.l2Header, ...(isMobile ? styles.l2HeaderMobile : {}) }}>
+              <div style={styles.breadcrumb}>
+                <a onClick={goLevel1} style={styles.breadcrumbLink}
+                  onMouseEnter={(e) => Object.assign(e.currentTarget.style, styles.breadcrumbLinkHover)}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = k.muted; }}>
+                  <svg width="12" height="12" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18"/>
+                  </svg>
+                  Hub
+                </a>
+                <span style={styles.breadcrumbSep}>/</span>
+                <span style={styles.breadcrumbCurrent}>{categoryEntry.title}</span>
               </div>
-              {/* + New action — admin-only, disabled with tooltip per Phase 1 spec */}
-              {isAdmin && categoryEntry.allowsCreation && (() => {
-                // 8a-3: admins get an ACTIVE button (dashed '+ New' affordance);
-                // no disabled state to carry.
-                return (
-                <button
-                  type="button"
-                  style={styles.headerAction}
-                  title="Create a new dashboard"
-                  onClick={handleNewAction}
-                  onMouseEnter={(e) => Object.assign(e.currentTarget.style, styles.headerActionHover)}
-                  onMouseLeave={(e) => Object.assign(e.currentTarget.style, styles.headerAction)}
-                >
-                  <span style={styles.plusGlyph}>+</span>
-                  {(categoryEntry.newActionLabel || '+ New Item').replace(/^\+\s*/, '')}
-                </button>
-                );
-              })()}
+              <div style={styles.l2TitleRow}>
+                <div>
+                  <div style={styles.l2Title}>{categoryEntry.title}</div>
+                </div>
+                {/* + New action — admin-only, active affordance (8a-3) */}
+                {isAdmin && categoryEntry.allowsCreation && (
+                  <button
+                    type="button"
+                    style={styles.headerAction}
+                    title="Create a new dashboard"
+                    onClick={handleNewAction}
+                    onMouseEnter={(e) => Object.assign(e.currentTarget.style, styles.headerActionHover)}
+                    onMouseLeave={(e) => Object.assign(e.currentTarget.style, styles.headerAction)}
+                  >
+                    <span style={styles.plusGlyph}>+</span>
+                    {(categoryEntry.newActionLabel || '+ New Item').replace(/^\+\s*/, '')}
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
 
-          {loading && level2Tiles.length === 0 && (
-            <div style={styles.loadingNote}>Loading dashboards…</div>
-          )}
+            {loading && level2Tiles.length === 0 && (
+              <div style={styles.loadingNote}>Loading dashboards…</div>
+            )}
 
-          <div style={{ ...styles.grid, ...styles.gridLevel2, ...(isMobile ? styles.gridMobile : {}) }}>
-            {level2Tiles.map((tile) => (
-              <HubTile
-                key={tile.id}
-                tile={tile}
-                locked={isTileLocked(tile)}
-                onClick={handleTileClick}
-              />
-            ))}
-          </div>
-
-          {!loading && level2Tiles.length === 0 && (
-            <div style={styles.emptyNote}>
-              No dashboards available in this category yet.
+            <div style={{ ...styles.grid, ...styles.gridLevel2, ...(isMobile ? styles.gridMobile : {}) }}>
+              {level2Tiles.map((tile) => (
+                <HubTile
+                  key={tile.id}
+                  tile={tile}
+                  locked={isTileLocked(tile)}
+                  onClick={handleTileClick}
+                  k={k}
+                  mobile={isMobile}
+                />
+              ))}
             </div>
-          )}
-        </div>
-      )}
 
-      <div style={{ ...styles.footer, ...(isMobile ? styles.footerMobile : {}) }}>Human Capital Hub</div>
+            {!loading && level2Tiles.length === 0 && (
+              <div style={styles.emptyNote}>
+                No dashboards available in this category yet.
+              </div>
+            )}
+          </div>
+        )}
+
+        <div style={{ ...styles.footer, ...(isMobile ? styles.footerMobile : {}) }}>Human Capital Hub</div>
+      </div>
 
       <AccessDeniedModal
         open={!!deniedTile}
@@ -331,179 +372,145 @@ function deniedFunctionNote(user, tile) {
   return 'no auto-mapping — admin must grant access';
 }
 
-const styles = {
-  stage: {
-    position: 'relative',
-    minHeight: '100vh',
-    overflow: 'hidden',
-    background: 'linear-gradient(135deg, #1a1028 0%, #2d1f42 30%, #3d2856 60%, #4a3265 100%)',
-    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
-    color: '#fff',
-  },
-  orb1: {
-    position: 'absolute', top: '8%', left: '8%',
-    width: 300, height: 300, borderRadius: '50%',
-    background: 'radial-gradient(circle, rgba(243,192,54,0.10) 0%, transparent 70%)',
-    animation: 'hubFloat1 8s ease-in-out infinite',
-    pointerEvents: 'none',
-  },
-  orb2: {
-    position: 'absolute', bottom: '10%', right: '8%',
-    width: 400, height: 400, borderRadius: '50%',
-    background: 'radial-gradient(circle, rgba(168,85,247,0.10) 0%, transparent 70%)',
-    animation: 'hubFloat2 10s ease-in-out infinite',
-    pointerEvents: 'none',
-  },
-  orb3: {
-    position: 'absolute', top: '50%', left: '50%',
-    width: 500, height: 500, borderRadius: '50%',
-    transform: 'translate(-50%,-50%)',
-    background: 'radial-gradient(circle, rgba(236,72,153,0.06) 0%, transparent 70%)',
-    pointerEvents: 'none',
-  },
-  topStrip: {
-    position: 'relative', zIndex: 5,
-    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-    padding: '28px 48px 0',
-  },
-  // ===== MOBILE variants (layout-only) =====
-  topStripMobile: {
-    flexDirection: 'column',
-    alignItems: 'stretch',
-    gap: 14,
-    padding: '18px 16px 0',
-  },
-  l2HeaderMobile: {
-    padding: '18px 16px 0',
-  },
-  gridMobile: {
-    gridTemplateColumns: '1fr',
-    padding: '20px 16px 24px',
-    paddingTop: 24,
-  },
-  footerMobile: {
-    padding: '24px 16px 48px',
-  },
-  logo: { height: 50, width: 'auto', display: 'block' },
-  topRight: { display: 'flex', alignItems: 'center' },
-  topRightMobile: { justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
-  logoutBtn: {
-    background: 'transparent',
-    color: 'rgba(255,255,255,0.6)',
-    border: '1px solid rgba(255,255,255,0.1)',
-    padding: '9px 14px',
-    borderRadius: 8,
-    fontFamily: 'inherit',
-    fontSize: 12,
-    fontWeight: 500,
-    cursor: 'pointer',
-    transition: 'all 0.15s ease',
-    marginLeft: 10,
-  },
-  logoutBtnHover: {
-    background: 'rgba(239,68,68,0.1)',
-    borderColor: 'rgba(239,68,68,0.3)',
-    color: '#ef4444',
-  },
-  fadeIn: {
-    animation: 'hubFadeInUp 0.5s ease',
-    position: 'relative',
-    zIndex: 5,
-  },
-  errorBanner: {
-    position: 'relative', zIndex: 5,
-    margin: '12px 48px 0',
-    padding: '10px 14px',
-    background: 'rgba(239,68,68,0.1)',
-    border: '1px solid rgba(239,68,68,0.3)',
-    borderRadius: 8,
-    color: '#fca5a5',
-    fontSize: 12,
-  },
-  errorDetail: { color: 'rgba(252,165,165,0.6)' },
-  l2Header: { padding: '24px 48px 0' },
-  breadcrumb: {
-    display: 'flex', alignItems: 'center', gap: 8,
-    fontSize: 12, color: 'rgba(255,255,255,0.5)', marginBottom: 18,
-  },
-  breadcrumbLink: {
-    color: 'rgba(255,255,255,0.7)',
-    textDecoration: 'none',
-    display: 'inline-flex', alignItems: 'center', gap: 6,
-    padding: '6px 10px',
-    borderRadius: 6,
-    transition: 'all 0.15s ease',
-    cursor: 'pointer',
-  },
-  breadcrumbLinkHover: {
-    background: 'rgba(255,255,255,0.05)',
-    color: '#F3C036',
-  },
-  breadcrumbSep: { color: 'rgba(255,255,255,0.3)' },
-  breadcrumbCurrent: { color: '#fff', fontWeight: 600 },
-  l2TitleRow: {
-    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-    gap: 16, flexWrap: 'wrap',
-  },
-  l2Title: { fontSize: 22, fontWeight: 700, letterSpacing: '-0.4px' },
-  l2Subtitle: {
-    fontSize: 12, color: 'rgba(255,255,255,0.5)',
-    marginTop: 2, fontWeight: 500,
-  },
-  headerAction: {
-    display: 'inline-flex', alignItems: 'center', gap: 8,
-    padding: '9px 14px 9px 12px',
-    background: 'rgba(243,192,54,0.06)',
-    border: '1.5px dashed rgba(243,192,54,0.45)',
-    borderRadius: 10,
-    color: '#F3C036',
-    fontFamily: 'inherit',
-    fontSize: 12.5,
-    fontWeight: 600,
-    letterSpacing: '0.2px',
-    cursor: 'pointer',
-    transition: 'all 0.2s ease',
-    opacity: 1,
-  },
-  headerActionHover: {
-    background: 'rgba(243,192,54,0.12)',
-    border: '1.5px dashed rgba(243,192,54,0.75)',
-    transform: 'translateY(-1px)',
-  },
-  plusGlyph: {
-    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    width: 18, height: 18,
-    borderRadius: '50%',
-    border: '1.5px solid rgba(243,192,54,0.6)',
-    fontSize: 13, fontWeight: 400, lineHeight: 1,
-  },
-  grid: {
-    maxWidth: 1100, margin: '0 auto',
-    padding: '32px 48px 24px',
-    display: 'grid', gap: 18,
-  },
-  gridLevel1: {
-    gridTemplateColumns: 'repeat(2, 1fr)',
-    paddingTop: 40,
-  },
-  gridLevel2: {
-    gridTemplateColumns: 'repeat(2, 1fr)',
-    maxWidth: 920,
-  },
-  loadingNote: {
-    textAlign: 'center', padding: '40px 24px',
-    color: 'rgba(255,255,255,0.5)', fontSize: 13,
-  },
-  emptyNote: {
-    textAlign: 'center', padding: '40px 24px',
-    color: 'rgba(255,255,255,0.5)', fontSize: 13,
-  },
-  footer: {
-    position: 'relative', zIndex: 5,
-    padding: '24px 48px 60px',
-    textAlign: 'center',
-    color: 'rgba(255,255,255,0.3)',
-    fontSize: 11,
-    letterSpacing: '0.3px',
-  },
-};
+// Theme-aware styles. Header bar stays plum (#1a1028) in both themes — the
+// body + tiles follow the palette.
+function hubStyles(k) {
+  return {
+    stage: {
+      position: 'relative',
+      minHeight: '100vh',
+      overflow: 'hidden',
+      background: k.flat,
+      fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+      color: k.text,
+    },
+    headerBar: {
+      position: 'relative', zIndex: 10,
+      background: '#1a1028', color: '#fff',
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+      padding: '0 48px', height: 76, flexShrink: 0,
+    },
+    headerBarMobile: {
+      height: 'auto', padding: '14px 16px', flexDirection: 'column',
+      alignItems: 'stretch', gap: 12,
+    },
+    logo: { height: 44, width: 'auto', display: 'block' },
+    headerRight: { display: 'flex', alignItems: 'center', gap: 10 },
+    headerRightMobile: { justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
+    themeToggle: {
+      width: 40, height: 40, borderRadius: 10,
+      background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.14)',
+      color: '#fff', fontSize: 15, cursor: 'pointer', lineHeight: 1,
+      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+      transition: 'all 0.15s ease',
+    },
+    logoutBtn: {
+      background: 'transparent', color: 'rgba(255,255,255,0.7)',
+      border: '1px solid rgba(255,255,255,0.14)',
+      padding: '10px 14px', borderRadius: 10,
+      fontFamily: 'inherit', fontSize: 12, fontWeight: 500,
+      cursor: 'pointer', transition: 'all 0.15s ease',
+    },
+    logoutBtnHover: {
+      background: 'rgba(239,68,68,0.12)', borderColor: 'rgba(239,68,68,0.4)', color: '#ef4444',
+    },
+    content: {
+      position: 'relative', zIndex: 1,
+      width: 1080, maxWidth: '100%', margin: '0 auto',
+      padding: '0 48px', minHeight: 'calc(100vh - 76px)',
+    },
+    contentMobile: { width: '100%', padding: '0 16px' },
+    orbGold: {
+      position: 'absolute', top: 120, left: -120,
+      width: 520, height: 520, borderRadius: '50%',
+      background: `radial-gradient(circle, ${k.orbGold} 0%, transparent 65%)`,
+      pointerEvents: 'none', animation: 'hubFloat1 9s ease-in-out infinite', zIndex: 0,
+    },
+    orbViolet: {
+      position: 'absolute', top: 160, right: -140,
+      width: 560, height: 560, borderRadius: '50%',
+      background: `radial-gradient(circle, ${k.orbViolet} 0%, transparent 65%)`,
+      pointerEvents: 'none', animation: 'hubFloat2 11s ease-in-out infinite', zIndex: 0,
+    },
+    fadeIn: { animation: 'hubFadeInUp 0.5s ease', position: 'relative', zIndex: 5 },
+    errorBanner: {
+      position: 'relative', zIndex: 5, marginTop: 16,
+      padding: '10px 14px',
+      background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)',
+      borderRadius: 8, color: '#fca5a5', fontSize: 12,
+    },
+    errorDetail: { color: 'rgba(252,165,165,0.6)' },
+    hero: {
+      position: 'relative', zIndex: 5,
+      paddingTop: 56, display: 'flex', flexDirection: 'column', gap: 6,
+    },
+    heroMobile: { paddingTop: 28 },
+    eyebrow: {
+      fontSize: 13, fontWeight: 600, color: k.goldInk,
+      letterSpacing: '0.06em', textTransform: 'uppercase',
+    },
+    welcome: { fontSize: 34, fontWeight: 700, letterSpacing: '-0.8px', color: k.text },
+    grid: { position: 'relative', zIndex: 5, display: 'grid', gap: 20, paddingTop: 32 },
+    gridLevel1: { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' },
+    gridLevel2: { gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))' },
+    gridMobile: { gridTemplateColumns: '1fr', gap: 12, paddingTop: 20 },
+    l2Header: { position: 'relative', zIndex: 5, paddingTop: 28 },
+    l2HeaderMobile: { paddingTop: 20 },
+    breadcrumb: {
+      display: 'flex', alignItems: 'center', gap: 8,
+      fontSize: 12, color: k.muted, marginBottom: 18,
+    },
+    breadcrumbLink: {
+      color: k.muted, textDecoration: 'none',
+      display: 'inline-flex', alignItems: 'center', gap: 6,
+      padding: '6px 10px', borderRadius: 6,
+      transition: 'all 0.15s ease', cursor: 'pointer',
+    },
+    breadcrumbLinkHover: { background: k.pill, color: k.goldInk },
+    breadcrumbSep: { color: k.faint },
+    breadcrumbCurrent: { color: k.text, fontWeight: 600 },
+    l2TitleRow: {
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+      gap: 16, flexWrap: 'wrap',
+    },
+    l2Title: { fontSize: 24, fontWeight: 700, letterSpacing: '-0.5px', color: k.text },
+    headerAction: {
+      display: 'inline-flex', alignItems: 'center', gap: 8,
+      padding: '9px 14px 9px 12px',
+      background: k.goldSoft,
+      border: `1.5px dashed ${k.goldLine}`,
+      borderRadius: 10, color: k.goldInk,
+      fontFamily: 'inherit', fontSize: 12.5, fontWeight: 600, letterSpacing: '0.2px',
+      cursor: 'pointer', transition: 'all 0.2s ease', opacity: 1,
+    },
+    headerActionHover: {
+      display: 'inline-flex', alignItems: 'center', gap: 8,
+      padding: '9px 14px 9px 12px',
+      background: k.goldSoft,
+      border: `1.5px dashed ${k.goldInk}`,
+      borderRadius: 10, color: k.goldInk,
+      fontFamily: 'inherit', fontSize: 12.5, fontWeight: 600, letterSpacing: '0.2px',
+      cursor: 'pointer', transition: 'all 0.2s ease',
+      transform: 'translateY(-1px)',
+    },
+    plusGlyph: {
+      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+      width: 18, height: 18, borderRadius: '50%',
+      border: `1.5px solid ${k.goldLine}`, fontSize: 13, fontWeight: 400, lineHeight: 1,
+    },
+    loadingNote: {
+      position: 'relative', zIndex: 5,
+      textAlign: 'center', padding: '40px 24px', color: k.muted, fontSize: 13,
+    },
+    emptyNote: {
+      position: 'relative', zIndex: 5,
+      textAlign: 'center', padding: '40px 24px', color: k.muted, fontSize: 13,
+    },
+    footer: {
+      position: 'relative', zIndex: 5,
+      padding: '48px 0 60px', textAlign: 'center',
+      color: k.faint, fontSize: 11, letterSpacing: '0.3px',
+    },
+    footerMobile: { padding: '36px 0 48px' },
+  };
+}
