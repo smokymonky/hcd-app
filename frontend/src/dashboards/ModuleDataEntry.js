@@ -873,26 +873,65 @@ export default function ModuleDataEntry({ config, user, year, month, onStatusCha
     );
   }
 
+  // ---- #02 restyle: shared period card + left section-nav (presentation
+  // only — no new state, no logic change; counts derive from existing
+  // SECTIONS/FIELDS/values, nav click just scrolls). ----
+  const periodCard = (
+    <div style={styles.periodSelector}>
+      <span style={styles.periodSelectorLabel}>ENTERING</span>
+      <div style={styles.dropdownFill}>
+        <Dropdown label="Year" value={String(year)} options={yearOptions} onChange={(v) => handlePeriodChange(v, month)} width="100%" />
+      </div>
+      <div style={styles.dropdownFill}>
+        <Dropdown label="Month" value={String(month)} options={monthOptions} onChange={(v) => handlePeriodChange(year, v)} width="100%" />
+      </div>
+    </div>
+  );
+  const navItems = SECTIONS.map((s) => {
+    const nf = FIELDS.filter((f) => f.section === s.key && f.is_active !== false);
+    const filled = countFilledManual(nf, values);
+    const tot = nf.filter((f) => f.source !== 'computed').length;
+    return { key: s.key, title: s.title, filled, tot, active: expandedSections[s.key] !== false };
+  });
+  const scrollToSection = (key) => {
+    const el = typeof document !== 'undefined' ? document.getElementById(`mde-sec-${key}`) : null;
+    if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   return (
     <div style={{ ...styles.canvas, ...(isMobile ? styles.canvasMobile : {}) }}>
-      <div style={{ ...styles.periodSelector, ...(isMobile ? styles.periodSelectorMobile : {}) }}>
-        <span style={styles.periodSelectorLabel}>ENTERING</span>
-        {isMobile ? (
-          <>
-            <div style={styles.dropdownFill}>
-              <Dropdown label="Year" value={String(year)} options={yearOptions} onChange={(v) => handlePeriodChange(v, month)} width="100%" />
-            </div>
-            <div style={styles.dropdownFill}>
-              <Dropdown label="Month" value={String(month)} options={monthOptions} onChange={(v) => handlePeriodChange(year, v)} width="100%" />
-            </div>
-          </>
-        ) : (
-          <>
-            <Dropdown label="Year" value={String(year)} options={yearOptions} onChange={(v) => handlePeriodChange(v, month)} width={120} />
-            <Dropdown label="Month" value={String(month)} options={monthOptions} onChange={(v) => handlePeriodChange(year, v)} width={150} />
-          </>
+      <div style={{ ...styles.layout, ...(isMobile ? styles.layoutMobile : {}) }}>
+        {!isMobile && (
+          <aside style={styles.navAside}>
+            {periodCard}
+            {navItems.length > 0 && (
+              <nav style={styles.navList}>
+                {navItems.map((n) => (
+                  <button key={n.key} type="button" style={{ ...styles.navItem, ...(n.active ? styles.navItemActive : {}) }} onClick={() => scrollToSection(n.key)}>
+                    <span style={styles.navItemTop}>
+                      <span style={styles.navTitle}>{n.title}</span>
+                      <span style={styles.navCount}>{n.filled}/{n.tot}</span>
+                    </span>
+                    <span style={styles.navProgress}>
+                      <span style={{ ...styles.navProgressFill, width: n.tot === 0 ? '0%' : `${(n.filled / n.tot) * 100}%` }} />
+                    </span>
+                  </button>
+                ))}
+              </nav>
+            )}
+          </aside>
         )}
-      </div>
+        <div style={styles.mainCol}>
+          {isMobile && periodCard}
+          {isMobile && navItems.length > 0 && (
+            <div style={styles.chipRow}>
+              {navItems.map((n) => (
+                <button key={n.key} type="button" style={styles.chip} onClick={() => scrollToSection(n.key)}>
+                  {n.title} · {n.filled}/{n.tot}
+                </button>
+              ))}
+            </div>
+          )}
 
       {renderStatusBanner(status, latestRejection)}
 
@@ -964,7 +1003,7 @@ export default function ModuleDataEntry({ config, user, year, month, onStatusCha
         const isRenaming = renamingSectionId === section.id;
 
         return (
-          <div key={section.key} style={{ ...styles.section, ...(expanded ? {} : styles.sectionCollapsed) }}>
+          <div key={section.key} id={`mde-sec-${section.key}`} style={{ ...styles.section, ...(expanded ? {} : styles.sectionCollapsed) }}>
             <div style={styles.sectionAccent} />
             <div
               role="button"
@@ -1204,6 +1243,8 @@ export default function ModuleDataEntry({ config, user, year, month, onStatusCha
             </button>
           </div>
         )}
+      </div>
+        </div>
       </div>
 
       {/* B3b-1 — confirm hide-section modal (portal, Principle 6B.11) */}
@@ -2224,6 +2265,40 @@ const styles = {
     padding: '0 48px',
     animation: 'hrFadeInUp 0.5s 0.05s ease both',
   },
+  // ---- #02 restyle: two-column layout (sticky left nav + main) ----
+  layout: { display: 'flex', alignItems: 'flex-start', gap: 20 },
+  layoutMobile: { display: 'block' },
+  navAside: {
+    position: 'sticky', top: 20, alignSelf: 'flex-start',
+    width: 260, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 12,
+    zIndex: 100,
+  },
+  navList: {
+    display: 'flex', flexDirection: 'column', gap: 2, padding: 8,
+    background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.14)',
+    backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)',
+    borderRadius: 16,
+  },
+  navItem: {
+    display: 'flex', flexDirection: 'column', gap: 7, padding: '10px 12px',
+    borderRadius: 10, cursor: 'pointer', textAlign: 'left',
+    background: 'transparent', border: 'none', color: '#fff', fontFamily: 'inherit',
+    transition: 'background 0.15s ease',
+  },
+  navItemActive: { background: 'rgba(243,192,54,0.12)' },
+  navItemTop: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  navTitle: { fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.9)' },
+  navCount: { fontSize: 11, color: 'rgba(255,255,255,0.55)', fontVariantNumeric: 'tabular-nums' },
+  navProgress: { height: 3, borderRadius: 2, background: 'rgba(255,255,255,0.12)', overflow: 'hidden' },
+  navProgressFill: { display: 'block', height: '100%', background: '#F3C036' },
+  mainCol: { flex: 1, minWidth: 0 },
+  chipRow: { display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4, marginBottom: 12, WebkitOverflowScrolling: 'touch' },
+  chip: {
+    flexShrink: 0, padding: '8px 12px', borderRadius: 20, cursor: 'pointer',
+    fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
+    background: 'rgba(255,255,255,0.06)', color: '#fff',
+    border: '1px solid rgba(255,255,255,0.14)', whiteSpace: 'nowrap',
+  },
   // ===== MOBILE variants (layout-only) =====
   canvasMobile: {
     padding: '0 14px',
@@ -2314,13 +2389,13 @@ const styles = {
   periodSelector: {
     position: 'relative',
     zIndex: 100,
-    background: 'rgba(255,255,255,0.03)',
-    border: '1px solid rgba(255,255,255,0.1)',
+    background: 'rgba(255,255,255,0.06)',
+    border: '1px solid rgba(255,255,255,0.14)',
     backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)',
     borderRadius: 16,
-    padding: '16px 20px',
-    marginBottom: 18,
-    display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap',
+    padding: '16px 18px',
+    marginBottom: 0,
+    display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 10,
   },
   periodSelectorLabel: {
     fontSize: 11, fontWeight: 700,
@@ -2407,12 +2482,13 @@ const styles = {
   // Section
   section: {
     position: 'relative',
-    background: 'rgba(255,255,255,0.03)',
+    background: 'rgba(255,255,255,0.06)',
     backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)',
-    border: '1px solid rgba(255,255,255,0.1)',
-    borderRadius: 16,
+    border: '1px solid rgba(255,255,255,0.14)',
+    borderRadius: 18,
     overflow: 'hidden',
-    marginBottom: 18,
+    marginBottom: 14,
+    scrollMarginTop: 20,
     transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
   },
   sectionCollapsed: {},
@@ -2474,7 +2550,7 @@ const styles = {
   progressBarFill: {
     display: 'block',
     height: '100%',
-    background: 'linear-gradient(90deg, #F3C036, #ec4899)',
+    background: '#F3C036',
     borderRadius: 2,
     transition: 'width 0.3s ease',
   },
@@ -2724,15 +2800,19 @@ const styles = {
     fontWeight: 500,
   },
 
-  // Form actions
+  // Form actions — #02 restyle: dark action bar (mirrors the design footer).
   formActions: {
-    marginTop: 28,
+    marginTop: 24,
+    background: '#1a1028',
+    border: '1px solid rgba(255,255,255,0.08)',
+    borderRadius: 14,
+    padding: '16px 24px',
     display: 'flex', justifyContent: 'space-between',
     alignItems: 'center', gap: 16, flexWrap: 'wrap',
   },
   saveState: {
-    color: 'rgba(255,255,255,0.45)',
-    fontSize: 11.5,
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 12,
     display: 'inline-flex', alignItems: 'center', gap: 6,
   },
   dotSaved: {
@@ -2759,11 +2839,11 @@ const styles = {
   btnPrimary: {
     padding: '11px 22px',
     borderRadius: 10,
-    fontFamily: 'inherit', fontSize: 13, fontWeight: 600,
+    fontFamily: 'inherit', fontSize: 13, fontWeight: 700,
     border: 'none',
-    background: 'linear-gradient(135deg, #ec4899 0%, #a855f7 100%)',
-    color: '#fff',
-    boxShadow: '0 6px 24px rgba(236,72,153,0.3)',
+    background: '#F3C036',
+    color: '#1a1028',
+    boxShadow: '0 6px 24px rgba(243,192,54,0.3)',
     cursor: 'pointer',
     transition: 'all 0.18s ease',
   },
