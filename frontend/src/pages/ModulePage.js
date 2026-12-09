@@ -494,9 +494,9 @@ const S = {
   },
   header: {
     display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-    padding: '22px 48px 0', gap: 14,
+    background: '#1a1028', padding: '0 48px', height: 76, gap: 14,
   },
-  headerMobile: { padding: '18px 16px 0', flexWrap: 'wrap' },
+  headerMobile: { height: 'auto', padding: '14px 16px', flexWrap: 'wrap' },
   headerRight: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
   brand: { display: 'flex', flexDirection: 'column' },
   brandName: { fontSize: 18, fontWeight: 600, color: '#fff', lineHeight: 1.1 },
@@ -545,10 +545,10 @@ const S = {
     border: 'none', fontFamily: 'inherit',
   },
   tabMobile: { minHeight: 40, textAlign: 'center' },
-  tabActive: { background: 'linear-gradient(135deg, rgba(243,192,54,0.18), rgba(236,72,153,0.12))', color: '#fff', boxShadow: '0 2px 8px rgba(0,0,0,0.2)' },
+  tabActive: { background: '#F3C036', color: '#1a1028', boxShadow: '0 2px 8px rgba(0,0,0,0.2)' },
   designLink: {
-    padding: '8px 14px', borderRadius: 8, background: 'rgba(168,85,247,0.12)',
-    border: '1px solid rgba(168,85,247,0.4)', color: '#c084fc', cursor: 'pointer',
+    padding: '8px 14px', borderRadius: 10, background: 'rgba(255,255,255,0.06)',
+    border: '1px solid rgba(255,255,255,0.14)', color: 'rgba(255,255,255,0.9)', cursor: 'pointer',
     fontFamily: 'inherit', fontSize: 12.5, fontWeight: 600,
   },
   editToggle: {
