@@ -46,6 +46,32 @@ export const ICON_PATHS = {
   composite: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 5h7v5H4V5zm0 9h7v5H4v-5zm9-9h7v8h-7V5zm0 12h7v2h-7v-2z"/>',
 };
 
+// =============================================
+// HUB THEME PALETTE (Login/Hub restyle)
+// Single source of truth for the Hub's dark/light tokens, mirrored verbatim
+// from the approved design doc (01_Login___Hub.dc.html → renderVals `k`).
+// Both HubPage and HubTile read from here so the two always agree.
+// =============================================
+export function getHubTheme(light) {
+  return light ? {
+    bg: '#f6f4f9', flat: '#f6f4f9', card: '#ffffff', solidCard: '#ffffff',
+    border: 'rgba(26,16,40,0.10)', text: '#1a1028', muted: 'rgba(26,16,40,0.64)', faint: 'rgba(26,16,40,0.48)', label: 'rgba(26,16,40,0.8)',
+    input: '#fbfafc', solidInput: '#fbfafc', pill: 'rgba(26,16,40,0.06)',
+    goldSoft: 'rgba(243,192,54,0.2)', goldLine: 'rgba(196,148,20,0.4)', goldInk: '#7a5a00',
+    orbGold: 'rgba(243,192,54,0.16)', orbViolet: 'rgba(168,85,247,0.08)',
+    glass: 'rgba(255,255,255,0.55)', glassHover: 'rgba(255,255,255,0.75)', glassBorder: 'rgba(255,255,255,0.9)', glassShadow: '0 8px 32px rgba(26,16,40,.08), inset 0 1px 0 rgba(255,255,255,.9)',
+    shadow: '0 1px 2px rgba(26,16,40,.05), 0 8px 24px rgba(26,16,40,.06)', shadowLg: '0 24px 60px rgba(26,16,40,.12)',
+  } : {
+    bg: 'linear-gradient(135deg,#1a1028 0%,#2d1f42 30%,#3d2856 60%,#4a3265 100%)', flat: '#1f1430', card: 'rgba(255,255,255,0.04)', solidCard: '#271a3a',
+    border: 'rgba(255,255,255,0.10)', text: '#ffffff', muted: 'rgba(255,255,255,0.64)', faint: 'rgba(255,255,255,0.45)', label: 'rgba(255,255,255,0.78)',
+    input: 'rgba(255,255,255,0.05)', solidInput: '#2f2244', pill: 'rgba(255,255,255,0.07)',
+    goldSoft: 'rgba(243,192,54,0.14)', goldLine: 'rgba(243,192,54,0.3)', goldInk: '#F3C036',
+    orbGold: 'rgba(243,192,54,0.12)', orbViolet: 'rgba(168,85,247,0.12)',
+    glass: 'rgba(255,255,255,0.06)', glassHover: 'rgba(255,255,255,0.1)', glassBorder: 'rgba(255,255,255,0.14)', glassShadow: '0 8px 32px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.08)',
+    shadow: 'none', shadowLg: '0 24px 60px rgba(0,0,0,.45)',
+  };
+}
+
 // Map dashboard module codes (from API) → presentation metadata.
 // This is the merge surface: API returns module codes; the Hub
 // pairs each with this metadata. Codes the API returns that we
@@ -89,6 +115,7 @@ export const HUB_SHELL = [
     type: 'module',
     title: 'Annual Plan',
     description: 'Track 68 HR initiatives across 6 functions.',
+    cta: 'Open plan',                     // design doc CTA
     iconKey: 'annualPlan',
     route: '/dashboard',                  // existing Annual Plan page
     sortOrder: 1,
@@ -100,6 +127,7 @@ export const HUB_SHELL = [
     type: 'category',
     title: 'HR Dashboards',
     description: 'Monthly operational metrics, 4 modules.',
+    cta: 'Browse dashboards',             // design doc CTA
     drilldownSubtitle: 'Monthly operational metrics. Submit → review → publish.',
     iconKey: 'dashboards',
     sortOrder: 2,
@@ -115,6 +143,7 @@ export const HUB_SHELL = [
     type: 'module',
     title: 'My Inbox',
     description: 'Submissions awaiting your review or action.',
+    cta: 'Review',                        // design doc CTA
     iconKey: 'inbox',
     route: '/hub/inbox',
     sortOrder: 3,
@@ -126,6 +155,7 @@ export const HUB_SHELL = [
     type: 'module',
     title: 'Composite View',
     description: 'Stack multiple dashboards for a period in one view.',
+    cta: 'Build view',                    // design doc CTA
     iconKey: 'composite',
     route: '/hub/composite',
     sortOrder: 4,
@@ -173,6 +203,7 @@ export function buildCategoryChildren(categoryId, apiModules, dbModules, isAdmin
       parent: category.id,
       title: name,
       description: description || meta.description || '',
+      cta: meta.cta || 'Open dashboard',      // CTA line on the tile (design restyle)
       iconKey: iconKey || meta.iconKey || 'dashboards',
       accent: accent || null,                 // HubTile uses its own default; passed through
       route: `/hub/dashboards/${encodeURIComponent(code)}`,
