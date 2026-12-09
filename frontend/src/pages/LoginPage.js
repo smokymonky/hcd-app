@@ -43,7 +43,7 @@ const LoginPage = ({ setUser }) => {
       }
 
       setUser(data.user);
-      navigate('/dashboard');
+      navigate('/hub');               // Phase 7: land on the Hub (was /dashboard)
     } catch (err) {
       setError(err.message || 'Login failed. Please check your credentials.');
     } finally {
@@ -59,10 +59,7 @@ const LoginPage = ({ setUser }) => {
 
       <div style={styles.container}>
         {/* Gold wordmark */}
-        <div style={styles.wordmark}>
-          <span style={styles.wordmarkTop}>Human Capital</span>
-          <span style={styles.wordmarkBottom}>Hub</span>
-      </div>
+        <div style={styles.wordmark}>Human Capital Hub</div>
 
         {/* Login card */}
         <div style={styles.card}>
@@ -187,23 +184,14 @@ const styles = {
     maxWidth: 420,
     animation: 'loginFadeInUp 0.6s ease',
   },
-wordmark: {
-  display: 'flex',
-  flexDirection: 'column',
-  alignItems: 'center',
-  lineHeight: 1.02,
-  fontWeight: 800,
-  letterSpacing: '-2px',
-  color: '#F3C036',
-  textAlign: 'center',
-},
-wordmarkTop: {
-  fontSize: 'clamp(30px, 8vw, 72px)',   // sized so "Human Capital" stays one line
-  whiteSpace: 'nowrap',
-},
-wordmarkBottom: {
-  fontSize: 'clamp(42px, 8vw, 72px)',   // "Hub" can stay large
-},
+  wordmark: {
+    fontSize: 'clamp(42px, 8vw, 72px)',
+    lineHeight: 1,
+    fontWeight: 800,
+    letterSpacing: '-2px',
+    color: '#F3C036',
+    textAlign: 'center',
+  },
   card: {
     width: '100%',
     background: 'rgba(255,255,255,0.07)',
