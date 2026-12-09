@@ -53,13 +53,14 @@ function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/login" element={user ? <Navigate to="/dashboard" /> : <LoginPage setUser={setUser} />} />
+        <Route path="/login" element={user ? <Navigate to="/hub" /> : <LoginPage setUser={setUser} />} />
         <Route path="/dashboard" element={user ? <DashboardPage user={user} onLogout={handleLogout} /> : <Navigate to="/login" />} />
-        <Route path="/admin" element={isAdmin ? <AdminPage user={user} onLogout={handleLogout} /> : <Navigate to={user ? "/dashboard" : "/login"} />} />
+        <Route path="/admin" element={isAdmin ? <AdminPage user={user} onLogout={handleLogout} /> : <Navigate to={user ? "/hub" : "/login"} />} />
         {/* HUB — Phase 1. Both /hub (Level 1) and /hub/:categoryId (Level 2)
             served by the same HubPage component (Rule 13 #1, #7).
-            Login still routes to /dashboard (Annual Plan) — Phase 7 flips the
-            cutover to /hub. Hub exists but is unlinked from login flow until then. */}
+            Phase 7 CUTOVER (done): login + the logged-in redirects now land on
+            /hub. The /dashboard route and the Annual Plan page are UNCHANGED
+            (Rule 9) — the Annual Plan tile on the Hub opens /dashboard as before. */}
         <Route path="/hub" element={user ? <HubPage user={user} onLogout={handleLogout} /> : <Navigate to="/login" />} />
         {/* Round 2b — My Inbox (workflow review chain + audit trail), any authed user. */}
         <Route path="/hub/inbox" element={user ? <WorkflowInbox user={user} onLogout={handleLogout} /> : <Navigate to="/login" />} />
@@ -111,7 +112,7 @@ function App() {
         <Route path="/hub/dashboards/:moduleCode" element={user ? <ModulePage user={user} onLogout={handleLogout} /> : <Navigate to="/login" />} />
         <Route path="/hub/dashboards/:moduleCode/:view" element={user ? <ModulePage user={user} onLogout={handleLogout} /> : <Navigate to="/login" />} />
         <Route path="/hub/dashboards/:moduleCode/:view/:year/:month" element={user ? <ModulePage user={user} onLogout={handleLogout} /> : <Navigate to="/login" />} />
-        <Route path="*" element={<Navigate to={user ? "/dashboard" : "/login"} />} />
+        <Route path="*" element={<Navigate to={user ? "/hub" : "/login"} />} />
       </Routes>
     </BrowserRouter>
   );
