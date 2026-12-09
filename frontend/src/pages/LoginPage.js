@@ -198,7 +198,7 @@ const styles = {
   textAlign: 'center',
 },
   wordmarkTop: {
-    fontSize: 'clamp(30px, 6vw, 50px)',   // sized so "Human Capital" stays one line
+    fontSize: 'clamp(30px, 8vw, 72px)',   // sized so "Human Capital" stays one line
     whiteSpace: 'nowrap',
 },
   wordmarkBottom: {
