@@ -317,7 +317,20 @@ export function resolveComputedValues(fields, values, structure) {
       const cur = map[f.key];
       // Skip if already resolved to a finite number this run.
       if (cur !== undefined && cur !== null && cur !== '' && Number.isFinite(Number(cur))) continue;
-      const raw = evaluateFormula(f, map, structure);
+      let raw = evaluateFormula(f, map, structure);   // curated formula_type model
+      // Fallback to the legacy named-formula lookup (COMPUTERS) for fields that
+      // predate formula_type — e.g. HR Ops's total_handled_requests, *_pct,
+      // female_pct. evaluateFormula bails (returns null) when field.formula_type
+      // is absent, so without this they'd never resolve. Purely additive: only
+      // runs when the curated path produced nothing.
+      if (raw === null || raw === undefined || !Number.isFinite(raw)) {
+        const legacyKey = f.formula || f.computeFormula;
+        const fn = legacyKey && COMPUTERS[legacyKey];
+        if (typeof fn === 'function') {
+          const r = fn(map);
+          if (r !== null && r !== undefined && Number.isFinite(Number(r))) raw = Number(r);
+        }
+      }
       if (raw !== null && raw !== undefined && Number.isFinite(raw)) {
         map[f.key] = raw;
         added += 1;
