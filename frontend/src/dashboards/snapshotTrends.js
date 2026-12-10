@@ -1,5 +1,6 @@
 import React from 'react';
 import { dashboardsAPI } from '../services/api';
+import { resolveComputedValues } from '../engine/computers';
 
 // =============================================
 // snapshotTrends — shared, reusable time-series panels for module snapshots
@@ -62,6 +63,41 @@ export function fetchTrendSeries(moduleCode, fieldKeys, year) {
     const m = {};
     pairs.forEach(([fk, s]) => { m[fk] = s; });
     return m;
+  });
+}
+
+// Like fetchTrendSeries, but ALSO resolves computed fields per month.
+// getTrends only returns STORED (manual) fields, so a computed field's monthly
+// series (e.g. total_handled_requests, *_pct) would be empty. This fetches the
+// manual series for every manual field in `fields`, rebuilds a per-month values
+// object, runs resolveComputedValues(fields, monthValues, fields) for each of
+// the 12 months, and returns { fieldKey: number[12] } for ALL fields — manual
+// AND computed. `fields` is the module's flat field list (e.g. HR Ops FIELDS);
+// nothing here is module-specific, so TA / L&D / HR-Sys reuse it with their own.
+// Each underlying getTrends call is non-fatal (empty series on failure).
+export function fetchResolvedTrendSeries(moduleCode, fields, year) {
+  const list = (Array.isArray(fields) ? fields : []).filter((f) => f && f.key);
+  const manual = list.filter((f) => f.source !== 'computed');
+  return fetchTrendSeries(moduleCode, manual.map((f) => f.key), year).then((manualSeries) => {
+    const out = {};
+    list.forEach((f) => { out[f.key] = emptySeries(); });
+    for (let mi = 0; mi < 12; mi++) {
+      // Seed this month's values from the manual series (finite points only).
+      const monthVals = {};
+      let anyManual = false;
+      manual.forEach((f) => {
+        const v = manualSeries[f.key] ? manualSeries[f.key][mi] : null;
+        if (Number.isFinite(v)) { monthVals[f.key] = v; anyManual = true; }
+      });
+      // Resolve computed-of-computed + cross-section sums for the month.
+      const resolved = anyManual ? resolveComputedValues(list, monthVals, list) : monthVals;
+      list.forEach((f) => {
+        const rv = resolved[f.key];
+        const n = Number(rv);
+        out[f.key][mi] = (rv !== undefined && rv !== null && rv !== '' && Number.isFinite(n)) ? n : null;
+      });
+    }
+    return out;
   });
 }
 
