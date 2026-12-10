@@ -1,53 +1,77 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  FIELDS,
-  SECTIONS,
-  computeField,
-  formatNumber,
-  evaluateTarget,
-} from '../config/hrOpsFields';
+import { FIELDS, formatNumber } from '../config/hrOpsFields';
 import { dashboardsAPI } from '../services/api';
 import Dropdown from './Dropdown';
-import TargetIndicator from './TargetIndicator';
+import {
+  MONTH_NAMES,
+  MONTH_ABBR,
+  getSnapshotTheme,
+  fetchTrendSeries,
+  Sparkline,
+  TrendChart,
+  MonthlyHeatmap,
+  MoMTable,
+  panelStyle,
+  seriesDelta,
+  fmtDelta,
+  num,
+} from './snapshotTrends';
 
 // =============================================
-// HROpsSnapshot
+// HROpsSnapshot — standardized Trend-Analytics template (#02)
 // =============================================
-// Phase 2A: read-only display of published HR Ops data.
+// The COMPONENT CONTRACT is unchanged — ModulePage still renders HR Ops
+// standalone with the same props; this self-fetches published data and owns the
+// Year/Month selector + published stamp + "not published" empty state.
 //
-// Rule 13:
-//   - variant prop ('full'|'mini') — Phase 6.5 composite uses 'mini'.
-//   - Field rendering data-driven from FIELDS config + same COMPUTERS
-//     formulas as the Entry form. Single source of truth.
-//   - Year + Month split selectors use shared Dropdown component.
-//   - TargetIndicator renders inline only when field.target exists.
-//     Hidden cleanly otherwise.
+// The reusable time-series panels (Sparkline, TrendChart, MonthlyHeatmap,
+// MoMTable) + the trend fetch/assemble + theme tokens now live in the SHARED
+// ./snapshotTrends module. HR Ops is its first consumer: it supplies its own
+// field-key maps (TREND_KEYS, HEATMAP_ROWS, MoM rows, tiles) and composes the
+// shared panels. TA / L&D / HR Systems become thin wrappers that do the same
+// with their own keys — no panel rebuild.
+//
+// ROLLBACK: the previous bespoke layout is preserved verbatim in
+// HROpsSnapshot_legacy.js (unreferenced).
 // =============================================
 
-const MONTH_NAMES = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
+// Monthly trends fetched for the selected year (11 calls, all non-fatal).
+const TREND_KEYS = [
+  'total_employees', 'outsource_count', 'saudization_pct', 'turnover_overall_pct', 'total_handled_requests',
+  'help_desk_request', 'letters', 'contract_renewal', 'iqama_renewal', 'exit_re_entry', 'family_visit',
+];
+// Services shown in the heatmap (label + field key).
+const HEATMAP_ROWS = [
+  { key: 'help_desk_request', label: 'Help Desk' },
+  { key: 'letters', label: 'Letters' },
+  { key: 'contract_renewal', label: 'Contract Renewal' },
+  { key: 'iqama_renewal', label: 'Iqama Renewal' },
+  { key: 'exit_re_entry', label: 'Exit / Re-Entry' },
+  { key: 'family_visit', label: 'Family Visit Visa' },
 ];
 
 export default function HROpsSnapshot({
   user,
   variant = 'full',
-  urlYear = null,        // Phase 2A Extension: URL-driven year (null = use default)
-  urlMonth = null,       // Phase 2A Extension: URL-driven month (null = use default)
-  onPeriodChange,        // (year, month) → void — parent navigates via URL
+  urlYear = null,
+  urlMonth = null,
+  onPeriodChange,
 }) {
-  // Available published periods: { year: [1..12 month numbers] }
   const [available, setAvailable] = useState({});
   const [selectedYear, setSelectedYear] = useState(urlYear);
-  const [selectedMonth, setSelectedMonth] = useState(urlMonth);   // 1..12
+  const [selectedMonth, setSelectedMonth] = useState(urlMonth);
 
-  // Published submission detail
   const [snapshot, setSnapshot] = useState(null);
   const [values, setValues] = useState({});
+  const [prevValues, setPrevValues] = useState({});
+  const [trends, setTrends] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // MOBILE — canonical isMobile pattern (layout-only).
+  const [theme] = useState(() => (typeof localStorage !== 'undefined' ? localStorage.getItem('hcd-theme') : null) || 'dark');
+  const light = theme === 'light';
+  const k = useMemo(() => getSnapshotTheme(light), [light]);
+
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth <= 768);
@@ -55,8 +79,7 @@ export default function HROpsSnapshot({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Phase 2A Extension: if parent passes urlYear/urlMonth (from URL params),
-  // those are the source of truth. Internal selection mirrors them.
+  // URL-driven period is source of truth when provided.
   useEffect(() => {
     if (urlYear !== null && urlMonth !== null) {
       setSelectedYear(urlYear);
@@ -65,7 +88,6 @@ export default function HROpsSnapshot({
   }, [urlYear, urlMonth]);
 
   // ---------- DISCOVER PUBLISHED PERIODS ----------
-  // List all published submissions to populate Year + Month dropdowns.
   useEffect(() => {
     let cancelled = false;
     dashboardsAPI.listSubmissions('HR_OPS', { status: 'published' })
@@ -78,9 +100,7 @@ export default function HROpsSnapshot({
           byYear[r.year].push(r.month);
         }
         setAvailable(byYear);
-        // If URL provided period, don't override — user wants this specific period.
         if (urlYear !== null && urlMonth !== null) return;
-        // Otherwise default selection: most recent year + month
         const years = Object.keys(byYear).map(Number).sort((a, b) => b - a);
         if (years.length === 0) {
           setSelectedYear(null);
@@ -100,8 +120,6 @@ export default function HROpsSnapshot({
         setLoading(false);
       });
     return () => { cancelled = true; };
-    // Intentionally runs only on mount. urlYear/urlMonth are handled by the
-    // separate sync effect above.
   }, [urlYear, urlMonth]);
 
   // ---------- LOAD SELECTED PUBLISHED MONTH ----------
@@ -114,22 +132,10 @@ export default function HROpsSnapshot({
       .then((data) => {
         if (cancelled) return;
         setSnapshot(data);
-        // The published endpoint shape is { submission, data, ... } or similar.
-        // Defensively map data → values keyed by field_key.
-        const arr = data?.data || data?.values || [];
-        const v = {};
-        if (Array.isArray(arr)) {
-          arr.forEach((row) => {
-            if (row && row.field_key !== undefined) v[row.field_key] = row.value ?? '';
-          });
-        } else if (arr && typeof arr === 'object') {
-          Object.assign(v, arr);
-        }
-        setValues(v);
+        setValues(valuesFromPublished(data));
       })
       .catch((err) => {
         if (cancelled) return;
-        // 404 here means "no published submission for this period" — handle softly
         console.warn('[HROpsSnapshot] getPublished:', err);
         if (err && /not found|no published/i.test(err.message || '')) {
           setSnapshot(null);
@@ -144,7 +150,23 @@ export default function HROpsSnapshot({
     return () => { cancelled = true; };
   }, [selectedYear, selectedMonth]);
 
-  // ---------- DROPDOWN OPTIONS ----------
+  // ---------- LOAD TRENDS (year) + PRIOR MONTH (MoM) ----------
+  // Shared fetch helper; each trend call is non-fatal. Only for the selected period.
+  useEffect(() => {
+    if (!selectedYear || !selectedMonth) return undefined;
+    let cancelled = false;
+
+    fetchTrendSeries('HR_OPS', TREND_KEYS, selectedYear).then((m) => { if (!cancelled) setTrends(m); });
+
+    const [py, pm] = selectedMonth <= 1 ? [selectedYear - 1, 12] : [selectedYear, selectedMonth - 1];
+    dashboardsAPI.getPublished('HR_OPS', py, pm)
+      .then((d) => { if (!cancelled) setPrevValues(valuesFromPublished(d)); })
+      .catch(() => { if (!cancelled) setPrevValues({}); });
+
+    return () => { cancelled = true; };
+  }, [selectedYear, selectedMonth]);
+
+  // ---------- DROPDOWN OPTIONS (unchanged) ----------
   const yearOptions = useMemo(() => {
     const years = Object.keys(available).map(Number).sort((a, b) => b - a);
     if (years.length === 0) {
@@ -158,117 +180,48 @@ export default function HROpsSnapshot({
     return MONTH_NAMES.map((label, idx) => {
       const month = idx + 1;
       const disabled = !publishedMonths.has(month);
-      return {
-        value: String(month),
-        label,
-        disabled,
-        hint: disabled ? 'Not yet published' : undefined,
-      };
+      return { value: String(month), label, disabled, hint: disabled ? 'Not yet published' : undefined };
     });
   }, [available, selectedYear]);
 
-  // ---------- DERIVED ----------
   const periodLabel = selectedMonth && selectedYear
     ? `${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`
     : '—';
 
-  // Top hero KPIs (4 headline numbers)
-  const hero = useMemo(() => {
-    const totalHc = num(values.total_employees) + num(values.outsource_count);
-    const totalServ = (FIELDS
-      .filter((f) => f.section === 'services' && f.source !== 'computed')
-      .map((f) => num(values[f.key]))
-      .reduce((a, b) => a + b, 0)) || 0;
-    return {
-      headcount: totalHc || null,
-      employees: values.total_employees,
-      outsource: values.outsource_count,
-      saudization: values.saudization_pct,
-      turnover: values.turnover_overall_pct,
-      turnover_ho: values.turnover_ho_pct,
-      turnover_op: values.turnover_op_pct,
-      services_total: totalServ || null,
-    };
-  }, [values]);
+  const hasData = !loading && !error && snapshot && Object.keys(values).length > 0;
 
   // ---------- RENDER ----------
   return (
-    <div style={{ ...styles.canvas, ...(isMobile ? styles.canvasMobile : {}) }}>
-      {/* Year/Month selector + published stamp */}
-      <div style={{ ...styles.selector, ...(isMobile ? styles.selectorMobile : {}) }}>
-        <span style={styles.selectorLabel}>VIEWING</span>
+    <div style={{ ...S.canvas, ...(isMobile ? S.canvasMobile : {}) }}>
+      {/* Year/Month selector + published stamp (contract preserved) */}
+      <div style={{ ...S.selector(k), ...(isMobile ? S.selectorMobile : {}) }}>
+        <span style={S.selectorLabel(k)}>VIEWING</span>
         {isMobile ? (
           <>
-            <div style={styles.dropdownFill}>
-              <Dropdown
-                label="Year"
-                value={selectedYear ? String(selectedYear) : ''}
-                options={yearOptions}
-                onChange={(v) => {
-                  const nextY = Number(v);
-                  if (typeof onPeriodChange === 'function' && selectedMonth) {
-                    onPeriodChange(nextY, selectedMonth);
-                  } else {
-                    setSelectedYear(nextY);
-                  }
-                }}
-                width="100%"
-              />
+            <div style={S.dropdownFill}>
+              <Dropdown label="Year" value={selectedYear ? String(selectedYear) : ''} options={yearOptions}
+                onChange={(v) => { const nextY = Number(v); if (typeof onPeriodChange === 'function' && selectedMonth) onPeriodChange(nextY, selectedMonth); else setSelectedYear(nextY); }}
+                width="100%" />
             </div>
-            <div style={styles.dropdownFill}>
-              <Dropdown
-                label="Month"
-                value={selectedMonth ? String(selectedMonth) : ''}
-                options={monthOptions}
-                onChange={(v) => {
-                  const nextM = Number(v);
-                  if (typeof onPeriodChange === 'function' && selectedYear) {
-                    onPeriodChange(selectedYear, nextM);
-                  } else {
-                    setSelectedMonth(nextM);
-                  }
-                }}
-                width="100%"
-              />
+            <div style={S.dropdownFill}>
+              <Dropdown label="Month" value={selectedMonth ? String(selectedMonth) : ''} options={monthOptions}
+                onChange={(v) => { const nextM = Number(v); if (typeof onPeriodChange === 'function' && selectedYear) onPeriodChange(selectedYear, nextM); else setSelectedMonth(nextM); }}
+                width="100%" />
             </div>
           </>
         ) : (
           <>
-            <Dropdown
-              label="Year"
-              value={selectedYear ? String(selectedYear) : ''}
-              options={yearOptions}
-              onChange={(v) => {
-                const nextY = Number(v);
-                // Phase 2A Extension: prefer URL-driven navigation
-                if (typeof onPeriodChange === 'function' && selectedMonth) {
-                  onPeriodChange(nextY, selectedMonth);
-                } else {
-                  setSelectedYear(nextY);
-                }
-              }}
-              width={120}
-            />
-            <Dropdown
-              label="Month"
-              value={selectedMonth ? String(selectedMonth) : ''}
-              options={monthOptions}
-              onChange={(v) => {
-                const nextM = Number(v);
-                // Phase 2A Extension: prefer URL-driven navigation
-                if (typeof onPeriodChange === 'function' && selectedYear) {
-                  onPeriodChange(selectedYear, nextM);
-                } else {
-                  setSelectedMonth(nextM);
-                }
-              }}
-              width={150}
-            />
+            <Dropdown label="Year" value={selectedYear ? String(selectedYear) : ''} options={yearOptions}
+              onChange={(v) => { const nextY = Number(v); if (typeof onPeriodChange === 'function' && selectedMonth) onPeriodChange(nextY, selectedMonth); else setSelectedYear(nextY); }}
+              width={120} />
+            <Dropdown label="Month" value={selectedMonth ? String(selectedMonth) : ''} options={monthOptions}
+              onChange={(v) => { const nextM = Number(v); if (typeof onPeriodChange === 'function' && selectedYear) onPeriodChange(selectedYear, nextM); else setSelectedMonth(nextM); }}
+              width={150} />
           </>
         )}
         {snapshot?.submission && (
-          <span style={{ ...styles.publishedStamp, ...(isMobile ? styles.publishedStampMobile : {}) }}>
-            <span style={styles.publishedDot} />
+          <span style={{ ...S.publishedStamp(k), ...(isMobile ? S.publishedStampMobile : {}) }}>
+            <span style={S.publishedDot} />
             Published {snapshot.submission.updated_at
               ? new Date(snapshot.submission.updated_at).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })
               : ''}
@@ -276,18 +229,12 @@ export default function HROpsSnapshot({
         )}
       </div>
 
-      {/* Error state */}
-      {error && (
-        <div style={styles.errorBanner}>
-          {error}
-        </div>
-      )}
+      {error && <div style={S.errorBanner}>{error}</div>}
 
-      {/* Empty state — no submissions or no data for period */}
       {!loading && !error && (!snapshot || Object.keys(values).length === 0) && (
-        <div style={styles.emptyState}>
-          <div style={styles.emptyTitle}>No published submission for {periodLabel}</div>
-          <div style={styles.emptySub}>
+        <div style={S.emptyState(k)}>
+          <div style={S.emptyTitle(k)}>No published submission for {periodLabel}</div>
+          <div style={S.emptySub(k)}>
             {Object.keys(available).length === 0
               ? 'No HR Operations submissions have been published yet. Once an admin publishes a submission, it will appear here.'
               : 'Try selecting a different month or year from the dropdowns above.'}
@@ -295,70 +242,32 @@ export default function HROpsSnapshot({
         </div>
       )}
 
-      {/* Loading */}
       {loading && (
-        <div style={styles.loading}>
-          <div style={styles.spinner} />
+        <div style={S.loading}>
+          <div style={S.spinner} />
           <style>{`@keyframes hrSnapSpin { to { transform: rotate(360deg); } }`}</style>
         </div>
       )}
 
-      {/* Hero KPIs */}
-      {!loading && !error && snapshot && Object.keys(values).length > 0 && (
+      {/* ===== TEMPLATE PANELS (shared helpers) ===== */}
+      {hasData && (
         <>
-          <div style={styles.heroGrid}>
-            <HeroKpi
-              label="Total Headcount"
-              value={hero.headcount != null ? formatNumber(hero.headcount) : '—'}
-              sub={(
-                <>
-                  <strong>{formatNumber(hero.employees) || '—'}</strong> employees +{' '}
-                  <strong>{formatNumber(hero.outsource) || '—'}</strong> outsource
-                </>
-              )}
-            />
-            <HeroKpi
-              label="Saudization"
-              value={hero.saudization != null ? `${formatNumber(hero.saudization)}%` : '—'}
-              valueGold
-              extra={
-                <TargetIndicator
-                  evaluation={evaluateTarget(
-                    FIELDS.find((f) => f.key === 'saudization_pct'),
-                    hero.saudization,
-                  )}
-                  style={{ marginTop: 4 }}
-                />
-              }
-            />
-            <HeroKpi
-              label="Turnover (Overall)"
-              value={hero.turnover != null ? `${formatNumber(hero.turnover)}%` : '—'}
-              sub={
-                <>
-                  HO {hero.turnover_ho ? `${formatNumber(hero.turnover_ho)}%` : '—'} ·{' '}
-                  OP {hero.turnover_op ? `${formatNumber(hero.turnover_op)}%` : '—'}
-                </>
-              }
-            />
-            <HeroKpi
-              label="Total Service Requests"
-              value={hero.services_total != null ? formatNumber(hero.services_total) : '—'}
-              sub="17 service categories"
-            />
-          </div>
-
-          {/* Section: Composition */}
-          {renderCompositionSection(values, isMobile)}
-
-          {/* Section: Compliance & HRDF */}
-          {renderComplianceSection(values, isMobile)}
-
-          {/* Section: On-Boarding / Off-Boarding (HO/OP side-by-side) */}
-          {renderOnOffSection(values, isMobile)}
-
-          {/* Section: Services (3-col grid) */}
-          {renderServicesSection(values, isMobile)}
+          {renderKpis(k, values, trends, isMobile)}
+          <TrendChart
+            k={k} isMobile={isMobile} title="Service requests by month"
+            year={selectedYear} series={trends.total_handled_requests}
+            currentMonth={selectedMonth}
+            currentValue={Number.isFinite((trends.total_handled_requests || [])[selectedMonth - 1]) ? trends.total_handled_requests[selectedMonth - 1] : num(values.total_handled_requests)}
+            format={fmt}
+          />
+          <MonthlyHeatmap k={k} isMobile={isMobile} title="Services heatmap" rows={HEATMAP_ROWS} trends={trends} format={fmt} />
+          <MoMTable
+            k={k} isMobile={isMobile} title="Month over month" month={selectedMonth}
+            hasPrev={prevValues && Object.keys(prevValues).length > 0}
+            format={fmt}
+            rows={momRows(values, prevValues)}
+          />
+          {renderTiles(k, values, isMobile)}
         </>
       )}
     </div>
@@ -366,167 +275,84 @@ export default function HROpsSnapshot({
 }
 
 // =============================================
-// HeroKpi — single big card
+// HR-Ops-specific composition of the shared panels
 // =============================================
-function HeroKpi({ label, value, sub, extra, valueGold }) {
-  return (
-    <div style={styles.heroKpi}>
-      <div style={styles.heroAccent} />
-      <div style={styles.heroLabel}>{label}</div>
-      <div style={{ ...styles.heroValue, ...(valueGold ? { color: '#F3C036' } : {}) }}>{value}</div>
-      {sub && <div style={styles.heroSub}>{sub}</div>}
-      {extra}
-    </div>
-  );
-}
+function renderKpis(k, v, trends, isMobile) {
+  const hcSeries = MONTH_ABBR.map((_, i) => {
+    const e = trends.total_employees ? trends.total_employees[i] : null;
+    const o = trends.outsource_count ? trends.outsource_count[i] : null;
+    return (Number.isFinite(e) || Number.isFinite(o)) ? (num(e) + num(o)) : null;
+  });
+  const tv = targetVal('saudization_pct');
+  const saudMet = tv != null && num(v.saudization_pct) >= tv;
 
-// =============================================
-// Section renderers
-// =============================================
-function renderCompositionSection(values, isMobile = false) {
-  return (
-    <div style={{ ...styles.snapSection, ...(isMobile ? styles.snapSectionMobile : {}) }}>
-      <div style={styles.snapAccent} />
-      <div style={{ ...styles.snapTitle, ...(isMobile ? { flexWrap: 'wrap' } : {}) }}>Composition</div>
-
-      <div style={{ ...styles.miniRow, gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(4, 1fr)' }}>
-        <MiniKpi label="Employees" value={formatNumber(values.total_employees)} pct={pctStr(values.total_employees, values.outsource_count)} />
-        <MiniKpi label="Outsource" value={formatNumber(values.outsource_count)} pct={pctStr(values.outsource_count, values.total_employees)} />
-        <MiniKpi label="Female" value={formatNumber(values.female_count)} pct={pctStr(values.female_count, values.male_count)} />
-        <MiniKpi label="Male" value={formatNumber(values.male_count)} pct={pctStr(values.male_count, values.female_count)} />
-      </div>
-
-      <div style={styles.hoOpHeader}>
-        <div />
-        <div style={styles.hoOpColHead}>HO</div>
-        <div style={styles.hoOpColHead}>OP</div>
-      </div>
-      <div style={styles.hoOpRow}>
-        <div style={styles.hoOpLabel}>Location count</div>
-        <div style={styles.hoOpNum}>
-          {formatNumber(values.ho_count)} <span style={styles.hoOpPct}>{pctStr(values.ho_count, values.op_count)}</span>
-        </div>
-        <div style={styles.hoOpNum}>
-          {formatNumber(values.op_count)} <span style={styles.hoOpPct}>{pctStr(values.op_count, values.ho_count)}</span>
-        </div>
-      </div>
-      <div style={styles.hoOpRow}>
-        <div style={styles.hoOpLabel}>Turnover</div>
-        <div style={styles.hoOpNum}>{values.turnover_ho_pct ? `${formatNumber(values.turnover_ho_pct)}%` : '—'}</div>
-        <div style={styles.hoOpNum}>{values.turnover_op_pct ? `${formatNumber(values.turnover_op_pct)}%` : '—'}</div>
-      </div>
-    </div>
-  );
-}
-
-function renderComplianceSection(values, isMobile = false) {
-  const saudField = FIELDS.find((f) => f.key === 'saudization_pct');
-  const evaluation = evaluateTarget(saudField, values.saudization_pct);
-  return (
-    <div style={{ ...styles.snapSection, ...(isMobile ? styles.snapSectionMobile : {}) }}>
-      <div style={styles.snapAccent} />
-      <div style={{ ...styles.snapTitle, ...(isMobile ? { flexWrap: 'wrap' } : {}) }}>
-        Compliance &amp; HRDF
-        <span style={styles.snapTitleAccent}>Saudi labor + Gov programs</span>
-      </div>
-      <div style={{ ...styles.miniRow, gridTemplateColumns: isMobile ? '1fr' : 'repeat(3, 1fr)' }}>
-        {/* Saudization — with inline TargetIndicator (Item 6) */}
-        <div style={styles.miniKpi}>
-          <div style={styles.miniLabel}>Saudization</div>
-          <div style={{ ...styles.miniValue, ...styles.miniValueLarge, color: '#F3C036' }}>
-            {values.saudization_pct ? `${formatNumber(values.saudization_pct)}%` : '—'}
-          </div>
-          <TargetIndicator evaluation={evaluation} />
-        </div>
-        {/* HRDF Employees */}
-        <MiniKpi label="HRDF Employees" value={formatNumber(values.hrdf_employee_count)} large />
-        {/* HRDF Amount */}
-        <div style={styles.miniKpi}>
-          <div style={styles.miniLabel}>HRDF Amount</div>
-          <div style={{ ...styles.miniValue, ...styles.miniValueLarge, color: '#F3C036' }}>
-            {formatNumber(values.hrdf_amount_sr)} <span style={{ ...styles.miniValuePct, color: 'rgba(255,255,255,0.5)' }}>SR</span>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function renderOnOffSection(values, isMobile = false) {
-  const onboardRows = [
-    { key: 'new_employee_profiles', label: 'New profiles' },
-    { key: 'id_cards_printed', label: 'ID cards printed' },
-    { key: 'insurance_enrolled', label: 'Insurance enrolled' },
-    { key: 'gosi_qiwa_enrolled', label: 'Gosi / Qiwa enrolled' },
+  const cards = [
+    { label: 'Total Headcount', value: fmt(num(v.total_employees) + num(v.outsource_count)), sub: `${fmt(v.total_employees)} emp + ${fmt(v.outsource_count)} outsource`, series: hcSeries, kind: 'count', goodUp: true, color: k.text },
+    { label: 'Saudization', value: v.saudization_pct !== undefined && v.saudization_pct !== '' ? `${fmt(v.saudization_pct)}%` : '—', sub: tv != null ? `Target ${tv}%${saudMet ? ' · met' : ''}` : 'Nationalization rate', series: trends.saudization_pct, kind: 'pt', goodUp: true, color: k.goldInk },
+    { label: 'Turnover', value: v.turnover_overall_pct !== undefined && v.turnover_overall_pct !== '' ? `${fmt(v.turnover_overall_pct)}%` : '—', sub: `HO ${v.turnover_ho_pct ? fmt(v.turnover_ho_pct) + '%' : '—'} · OP ${v.turnover_op_pct ? fmt(v.turnover_op_pct) + '%' : '—'}`, series: trends.turnover_overall_pct, kind: 'pt', goodUp: false, color: k.text },
+    { label: 'Service Requests', value: fmt(v.total_handled_requests), sub: '17 categories', series: trends.total_handled_requests, kind: 'count', goodUp: true, color: k.text },
   ];
-  const offboardRows = [
-    { key: 'clearance', label: 'Clearance' },
-    { key: 'medical_removal', label: 'Medical removal' },
-    { key: 'gosi_qiwa_removal', label: 'Gosi / Qiwa removal' },
-    { key: 'sponsorship_transfer', label: 'Sponsorship transfer' },
-  ];
-  // POLISH: header totals removed — summing distinct process steps for the
-  // same people (profile + ID card + insurance + Gosi for one hire = "4")
-  // was misleading. Services keeps its total (total_handled_requests is a
-  // real count of handled requests).
 
   return (
-    <div style={{ ...styles.snapSection, ...(isMobile ? styles.snapSectionMobile : {}) }}>
-      <div style={styles.snapAccent} />
-      <div style={{ ...styles.snapTitle, ...(isMobile ? { flexWrap: 'wrap' } : {}) }}>On-Boarding / Off-Boarding</div>
-      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 18 }}>
-        <div>
-          <div style={styles.subSnapTitle}>On-Boarding</div>
-          <div style={styles.hoOpHeader}>
-            <div />
-            <div style={styles.hoOpColHead}>HO</div>
-            <div style={styles.hoOpColHead}>OP</div>
-          </div>
-          {onboardRows.map((r) => (
-            <div key={r.key} style={styles.hoOpRow}>
-              <div style={styles.hoOpLabel}>{r.label}</div>
-              <div style={styles.hoOpNum}>{formatNumber(values[`${r.key}_ho`])}</div>
-              <div style={styles.hoOpNum}>{formatNumber(values[`${r.key}_op`])}</div>
+    <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr 1fr' : 'repeat(4, minmax(0, 1fr))', gap: isMobile ? 10 : 14, marginBottom: 16 }}>
+      {cards.map((c) => {
+        const d = seriesDelta(c.series);
+        const deltaStr = d == null ? null : fmtDelta(d, c.kind);
+        const deltaGood = d == null ? true : (c.goodUp ? d >= 0 : d <= 0);
+        return (
+          <div key={c.label} style={panelStyle(k, { padding: isMobile ? 14 : '18px 20px', gap: 10 })}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ fontSize: isMobile ? 9.5 : 10.5, fontWeight: 700, letterSpacing: '1.3px', textTransform: 'uppercase', color: k.muted }}>{c.label}</div>
+              {deltaStr && (
+                <div style={{ padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: deltaGood ? 'rgba(34,197,94,.14)' : 'rgba(239,68,68,.14)', color: deltaGood ? k.green : k.red }}>{deltaStr}</div>
+              )}
             </div>
-          ))}
-        </div>
-        <div>
-          <div style={styles.subSnapTitle}>Off-Boarding</div>
-          <div style={styles.hoOpHeader}>
-            <div />
-            <div style={styles.hoOpColHead}>HO</div>
-            <div style={styles.hoOpColHead}>OP</div>
-          </div>
-          {offboardRows.map((r) => (
-            <div key={r.key} style={styles.hoOpRow}>
-              <div style={styles.hoOpLabel}>{r.label}</div>
-              <div style={styles.hoOpNum}>{formatNumber(values[`${r.key}_ho`])}</div>
-              <div style={styles.hoOpNum}>{formatNumber(values[`${r.key}_op`])}</div>
+            <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+                <div style={{ fontSize: isMobile ? 24 : 32, fontWeight: 800, letterSpacing: '-1px', lineHeight: 1, color: c.color, fontVariantNumeric: 'tabular-nums' }}>{c.value}</div>
+                <div style={{ fontSize: 11.5, color: k.muted }}>{c.sub}</div>
+              </div>
+              {!isMobile && <Sparkline series={c.series} />}
             </div>
-          ))}
-        </div>
-      </div>
+            {isMobile && <Sparkline series={c.series} stretch />}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-function renderServicesSection(values, isMobile = false) {
-  const fields = FIELDS.filter((f) => f.section === 'services' && f.source !== 'computed')
-    .sort((a, b) => a.displayOrder - b.displayOrder);
-  const totalField = FIELDS.find((f) => f.key === 'total_handled_requests');
-  const totalDisplay = totalField ? computeField(totalField, values) : '—';
+function momRows(v, p) {
+  return [
+    { label: 'Total headcount', cur: num(v.total_employees) + num(v.outsource_count), prev: num(p.total_employees) + num(p.outsource_count), kind: 'count', goodUp: true },
+    { label: 'Saudization', cur: num(v.saudization_pct), prev: num(p.saudization_pct), kind: 'pt', goodUp: true, suffix: '%' },
+    { label: 'Turnover HO', cur: num(v.turnover_ho_pct), prev: num(p.turnover_ho_pct), kind: 'pt', goodUp: false, suffix: '%' },
+    { label: 'Turnover OP', cur: num(v.turnover_op_pct), prev: num(p.turnover_op_pct), kind: 'pt', goodUp: false, suffix: '%' },
+    { label: 'Service requests', cur: num(v.total_handled_requests), prev: num(p.total_handled_requests), kind: 'count', goodUp: true },
+    { label: 'New profiles', cur: num(v.new_employee_profiles_ho) + num(v.new_employee_profiles_op), prev: num(p.new_employee_profiles_ho) + num(p.new_employee_profiles_op), kind: 'count', goodUp: true },
+  ];
+}
+
+function renderTiles(k, v, isMobile) {
+  const onKeys = ['new_employee_profiles', 'id_cards_printed', 'insurance_enrolled', 'gosi_qiwa_enrolled'];
+  const offKeys = ['clearance', 'medical_removal', 'gosi_qiwa_removal', 'sponsorship_transfer'];
+  const sumHoOp = (keys) => keys.reduce((a, key) => a + num(v[`${key}_ho`]) + num(v[`${key}_op`]), 0);
+  const tiles = [
+    { label: 'Onboarding', value: fmt(sumHoOp(onKeys)), color: k.goldInk },
+    { label: 'Offboarding', value: fmt(sumHoOp(offKeys)), color: k.goldInk },
+    { label: 'Employees', value: fmt(v.total_employees), color: k.text },
+    { label: 'Outsource', value: fmt(v.outsource_count), color: k.text },
+    { label: 'Female', value: v.female_pct !== undefined && v.female_pct !== '' ? `${fmt(v.female_pct)}%` : '—', color: k.text },
+    { label: 'HO / OP', value: `${fmt(v.ho_count)} / ${fmt(v.op_count)}`, color: k.text },
+  ];
   return (
-    <div style={{ ...styles.snapSection, ...(isMobile ? styles.snapSectionMobile : {}) }}>
-      <div style={styles.snapAccent} />
-      <div style={{ ...styles.snapTitle, ...(isMobile ? { flexWrap: 'wrap' } : {}) }}>
-        Services
-        <span style={styles.snapTitleAccent}>{totalDisplay} total</span>
-      </div>
-      <div style={{ ...styles.servicesGrid, ...(isMobile ? styles.servicesGridMobile : {}) }}>
-        {fields.map((f) => (
-          <div key={f.key} style={styles.snapService}>
-            <span style={styles.snapServiceLabel}>{f.label}</span>
-            <span style={styles.snapServiceValue}>{formatNumber(values[f.key])}</span>
+    <div style={panelStyle(k, { padding: isMobile ? 16 : '22px 24px', gap: 14, marginBottom: 16 })}>
+      <div style={{ fontSize: 15, fontWeight: 700, color: k.text }}>Workforce movement &amp; composition</div>
+      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(3, minmax(0,1fr))' : 'repeat(6, minmax(0,1fr))', gap: isMobile ? 8 : 10 }}>
+        {tiles.map((t) => (
+          <div key={t.label} style={{ padding: isMobile ? '12px 6px' : 14, borderRadius: 12, background: k.inset, border: `1px solid ${k.border}`, display: 'flex', flexDirection: 'column', gap: 3, textAlign: 'center' }}>
+            <div style={{ fontSize: isMobile ? 20 : 24, fontWeight: 800, color: t.color, fontVariantNumeric: 'tabular-nums' }}>{t.value}</div>
+            <div style={{ fontSize: isMobile ? 9.5 : 10.5, fontWeight: 600, letterSpacing: '0.4px', textTransform: 'uppercase', color: k.muted }}>{t.label}</div>
           </div>
         ))}
       </div>
@@ -535,279 +361,56 @@ function renderServicesSection(values, isMobile = false) {
 }
 
 // =============================================
-// Small components + helpers
+// HR-Ops helpers (field config bound)
 // =============================================
-// POLISH: optional `large` prop bumps the value size for wide cards
-// (Compliance & HRDF 3-col section). Default stays 18px so the
-// Headcount 4-up MiniKpis (Employees/Outsource/Female/Male) render
-// exactly as before.
-function MiniKpi({ label, value, pct, large = false }) {
-  return (
-    <div style={styles.miniKpi}>
-      <div style={styles.miniLabel}>{label}</div>
-      <div style={{ ...styles.miniValue, ...(large ? styles.miniValueLarge : {}) }}>
-        {value}
-        {pct && <span style={styles.miniValuePct}>{pct}</span>}
-      </div>
-    </div>
-  );
+function valuesFromPublished(data) {
+  const arr = data?.data || data?.values || [];
+  const v = {};
+  if (Array.isArray(arr)) {
+    arr.forEach((row) => { if (row && row.field_key !== undefined) v[row.field_key] = row.value ?? ''; });
+  } else if (arr && typeof arr === 'object') {
+    Object.assign(v, arr);
+  }
+  return v;
 }
-
-function num(x) {
-  const n = parseFloat(x);
-  return Number.isFinite(n) ? n : 0;
+function fmt(x) {
+  if (x === null || x === undefined || x === '') return '—';
+  const s = formatNumber(x);
+  return (s === '' || s == null) ? '—' : s;
 }
-
-function pctStr(a, b) {
-  const na = num(a);
-  const nb = num(b);
-  const total = na + nb;
-  if (total === 0) return null;
-  return `${((na / total) * 100).toFixed(1)}%`;
+function targetVal(key) {
+  const f = FIELDS.find((x) => x.key === key);
+  const t = f && f.target;
+  if (t == null) return null;
+  if (typeof t === 'number') return t;
+  if (typeof t === 'object') { const vv = t.value != null ? t.value : t.target; return Number.isFinite(Number(vv)) ? Number(vv) : null; }
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
 }
 
 // =============================================
-// STYLES
+// Chrome styles (selector / states) — theme-aware via k
 // =============================================
-const styles = {
-  canvas: {
-    position: 'relative', zIndex: 5,
-    maxWidth: 1100, margin: '24px auto 0',
-    padding: '0 48px',
-    animation: 'hrFadeInUp 0.5s 0.05s ease both',
-  },
-  canvasMobile: {
-    padding: '0 14px',
-  },
-
-  selector: {
-    background: 'rgba(255,255,255,0.03)',
-    border: '1px solid rgba(255,255,255,0.1)',
+const S = {
+  canvas: { position: 'relative', zIndex: 5, maxWidth: 1140, margin: '24px auto 0', padding: '0 48px', animation: 'hrFadeInUp 0.5s 0.05s ease both' },
+  canvasMobile: { padding: '0 14px' },
+  selector: (k) => ({
+    background: k.glass, border: `1px solid ${k.glassBorder}`,
     backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)',
-    // MICRO-FIX: backdropFilter creates a stacking context, so the Dropdown
-    // panel's zIndex:1000 only competes INSIDE this bar. Later siblings
-    // (hero KPI cards, also blurred stacking contexts) painted over the
-    // open panel. Explicit zIndex lifts the whole bar above them.
-    // Same family as Principle 6B.11 / the Phase 2A Data Entry fix.
     position: 'relative', zIndex: 30,
-    borderRadius: 16,
-    padding: '16px 20px',
-    marginBottom: 22,
+    borderRadius: 16, padding: '16px 20px', marginBottom: 18,
     display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap',
-  },
-  selectorLabel: {
-    fontSize: 11, fontWeight: 700,
-    color: 'rgba(255,255,255,0.5)',
-    letterSpacing: '1.5px', textTransform: 'uppercase',
-  },
-  // ===== MOBILE variants (layout-only) =====
-  selectorMobile: {
-    flexDirection: 'column',
-    alignItems: 'stretch',
-    gap: 10,
-    padding: '14px 14px',
-  },
-  dropdownFill: {
-    // grid item stretches the inline-block Dropdown root to full width
-    display: 'grid',
-    width: '100%',
-  },
-  publishedStampMobile: {
-    marginLeft: 0,
-  },
-  servicesGridMobile: {
-    gridTemplateColumns: '1fr 1fr',
-  },
-  publishedStamp: {
-    display: 'inline-flex', alignItems: 'center', gap: 6,
-    fontSize: 11, color: 'rgba(255,255,255,0.5)',
-    marginLeft: 'auto',
-  },
-  publishedDot: {
-    width: 6, height: 6, borderRadius: '50%', background: '#22c55e',
-  },
-
-  errorBanner: {
-    padding: '14px 18px', marginBottom: 14,
-    background: 'rgba(239,68,68,0.10)',
-    border: '1px solid rgba(239,68,68,0.3)',
-    borderRadius: 12,
-    color: '#fca5a5', fontSize: 13,
-  },
-
-  emptyState: {
-    padding: '60px 32px', textAlign: 'center',
-    background: 'rgba(255,255,255,0.03)',
-    border: '1px solid rgba(255,255,255,0.1)',
-    borderRadius: 16,
-  },
-  emptyTitle: {
-    fontSize: 18, fontWeight: 600, color: 'rgba(255,255,255,0.85)',
-    marginBottom: 8,
-  },
-  emptySub: {
-    fontSize: 13, color: 'rgba(255,255,255,0.5)',
-    maxWidth: 500, margin: '0 auto', lineHeight: 1.6,
-  },
-
-  loading: {
-    minHeight: 300,
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
-  },
-  spinner: {
-    width: 40, height: 40, border: '4px solid rgba(255,255,255,0.1)',
-    borderTopColor: '#F3C036', borderRadius: '50%',
-    animation: 'hrSnapSpin 0.8s linear infinite',
-  },
-
-  heroGrid: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(4, 1fr)',
-    gap: 14, marginBottom: 22,
-  },
-  heroKpi: {
-    position: 'relative',
-    background: 'rgba(255,255,255,0.03)',
-    backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)',
-    border: '1px solid rgba(255,255,255,0.1)',
-    borderRadius: 14,
-    padding: '18px 18px 16px',
-    overflow: 'hidden',
-  },
-  heroAccent: {
-    position: 'absolute', top: 0, left: 0, right: 0,
-    height: 2,
-    background: 'linear-gradient(90deg, #F3C036, #ec4899, #a855f7)',
-  },
-  heroLabel: {
-    fontSize: 10, fontWeight: 700,
-    letterSpacing: '1.5px', textTransform: 'uppercase',
-    color: 'rgba(255,255,255,0.55)', marginBottom: 8,
-  },
-  heroValue: {
-    fontSize: 32, fontWeight: 700,
-    letterSpacing: '-1px', color: '#fff',
-    fontVariantNumeric: 'tabular-nums',
-    lineHeight: 1.05, marginBottom: 4,
-  },
-  heroSub: {
-    fontSize: 11, color: 'rgba(255,255,255,0.5)', fontWeight: 500,
-  },
-
-  snapSection: {
-    background: 'rgba(255,255,255,0.03)',
-    backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)',
-    border: '1px solid rgba(255,255,255,0.1)',
-    borderRadius: 16,
-    padding: '22px 24px',
-    marginBottom: 18,
-    position: 'relative', overflow: 'hidden',
-  },
-  snapSectionMobile: {
-    padding: '18px 14px',
-  },
-  snapAccent: {
-    position: 'absolute', top: 0, left: 0, right: 0,
-    height: 3,
-    background: 'linear-gradient(90deg, #F3C036, #ec4899, #a855f7)',
-  },
-  snapTitle: {
-    fontSize: 14, fontWeight: 700, letterSpacing: '-0.1px',
-    marginBottom: 16,
-    display: 'flex', alignItems: 'center', gap: 10,
-  },
-  snapTitleAccent: {
-    fontSize: 12, color: '#F3C036', fontWeight: 600,
-    background: 'rgba(243,192,54,0.10)',
-    padding: '2px 9px', borderRadius: 12,
-    marginLeft: 6,
-  },
-  subSnapTitle: {
-    fontSize: 11, fontWeight: 700,
-    letterSpacing: '1.5px', textTransform: 'uppercase',
-    color: 'rgba(255,255,255,0.5)', marginBottom: 10,
-  },
-
-  miniRow: {
-    display: 'grid', gap: 12, marginBottom: 14,
-  },
-  miniKpi: {
-    padding: '12px 14px',
-    background: 'rgba(0,0,0,0.2)',
-    border: '1px solid rgba(255,255,255,0.05)',
-    borderRadius: 10,
-  },
-  miniLabel: {
-    fontSize: 10, fontWeight: 700,
-    letterSpacing: '1.2px', textTransform: 'uppercase',
-    color: 'rgba(255,255,255,0.45)', marginBottom: 6,
-  },
-  miniValue: {
-    fontSize: 18, fontWeight: 700, letterSpacing: '-0.3px',
-    color: '#fff', fontVariantNumeric: 'tabular-nums',
-  },
-  // POLISH: larger value size for the wide Compliance & HRDF cards.
-  // Weight/format identical to miniValue — size only.
-  miniValueLarge: {
-    fontSize: 27,
-  },
-  miniValuePct: {
-    fontSize: 12, fontWeight: 600,
-    color: 'rgba(243,192,54,0.85)',
-    marginLeft: 6,
-  },
-
-  hoOpHeader: {
-    display: 'grid',
-    gridTemplateColumns: '1fr 1fr 1fr',
-    gap: 12,
-    padding: '4px 14px',
-  },
-  hoOpRow: {
-    display: 'grid',
-    gridTemplateColumns: '1fr 1fr 1fr',
-    gap: 12,
-    padding: '10px 14px',
-    background: 'rgba(0,0,0,0.15)',
-    border: '1px solid rgba(255,255,255,0.04)',
-    borderRadius: 10, marginBottom: 6, alignItems: 'center',
-  },
-  hoOpLabel: {
-    fontSize: 12.5, fontWeight: 500, color: 'rgba(255,255,255,0.85)',
-  },
-  hoOpNum: {
-    fontSize: 14, fontWeight: 700, color: '#fff',
-    textAlign: 'center', fontVariantNumeric: 'tabular-nums',
-  },
-  hoOpPct: {
-    color: 'rgba(243,192,54,0.7)', fontSize: 11, fontWeight: 600,
-    marginLeft: 4,
-  },
-  hoOpColHead: {
-    fontSize: 10, fontWeight: 700,
-    letterSpacing: '1.5px', textTransform: 'uppercase',
-    color: 'rgba(243,192,54,0.6)', textAlign: 'center',
-  },
-
-  servicesGrid: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(3, 1fr)',
-    gap: 10,
-  },
-  snapService: {
-    background: 'rgba(0,0,0,0.18)',
-    border: '1px solid rgba(255,255,255,0.05)',
-    borderRadius: 8,
-    padding: '10px 12px',
-    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-    gap: 10,
-  },
-  snapServiceLabel: {
-    fontSize: 11.5, color: 'rgba(255,255,255,0.7)',
-    fontWeight: 500, lineHeight: 1.3,
-  },
-  snapServiceValue: {
-    fontSize: 15, fontWeight: 700, color: '#fff',
-    fontVariantNumeric: 'tabular-nums', flexShrink: 0,
-  },
+  }),
+  selectorMobile: { flexDirection: 'column', alignItems: 'stretch', gap: 10, padding: '14px 14px' },
+  selectorLabel: (k) => ({ fontSize: 11, fontWeight: 700, color: k.muted, letterSpacing: '1.5px', textTransform: 'uppercase' }),
+  dropdownFill: { display: 'grid', width: '100%' },
+  publishedStamp: (k) => ({ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, color: k.muted, marginLeft: 'auto' }),
+  publishedStampMobile: { marginLeft: 0 },
+  publishedDot: { width: 6, height: 6, borderRadius: '50%', background: '#22c55e' },
+  errorBanner: { padding: '14px 18px', marginBottom: 14, background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 12, color: '#fca5a5', fontSize: 13 },
+  emptyState: (k) => ({ padding: '60px 32px', textAlign: 'center', background: k.glass, border: `1px solid ${k.glassBorder}`, borderRadius: 16 }),
+  emptyTitle: (k) => ({ fontSize: 18, fontWeight: 600, color: k.text, marginBottom: 8 }),
+  emptySub: (k) => ({ fontSize: 13, color: k.muted, maxWidth: 500, margin: '0 auto', lineHeight: 1.6 }),
+  loading: { minHeight: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' },
+  spinner: { width: 40, height: 40, border: '4px solid rgba(255,255,255,0.1)', borderTopColor: '#F3C036', borderRadius: '50%', animation: 'hrSnapSpin 0.8s linear infinite' },
 };
