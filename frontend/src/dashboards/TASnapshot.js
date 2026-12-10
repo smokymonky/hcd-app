@@ -1,20 +1,53 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { resolveComputedValues, formatValue, buildMonthOptions } from '../engine/computers';
+import {
+  MONTH_NAMES,
+  getSnapshotTheme,
+  fetchResolvedTrendSeries,
+  Sparkline,
+  TrendChart,
+  MonthlyHeatmap,
+  MoMTable,
+  BarsPanel,
+  panelStyle,
+  seriesDelta,
+  fmtDelta,
+  deltaStyle,
+  fmtNum,
+} from './snapshotTrends';
 
 // =============================================
-// TASnapshot — bespoke Talent Acquisition published view
+// TASnapshot — Talent Acquisition on the SHARED snapshot template (#03)
 // =============================================
-// DASHBOARD BUILDER — B6. Per Design v5, snapshots are bespoke per module.
-// This is the hand-designed TA layout (approved mockup), but fully
-// DATA-DRIVEN: every displayed number is read by its TA field key from the
-// resolved values map — never hardcoded. Same { config, values } interface as
-// the generic ModuleSnapshot, so ModuleSnapshotPreview can pass them through.
+// First thin wrapper over ./snapshotTrends. Same contract as before —
+// ModulePage renders <TASnapshot config={{ ...config, __year, __month,
+// __monthName }} values={snapValues} /> — so ModulePage is UNCHANGED. This
+// resolves the published values (computed-of-computed), fetches resolved
+// monthly trends for the viewed year, and composes the shared panels with TA's
+// own field keys. The page header + period selector come from ModulePage.
 //
-// Reads resolveComputedValues (engine) so computed-of-computed resolves
-// (Hired %, matrix Total/Remaining, Total Trainees, Internal Total). Read-only.
-// Balanced-rows layout (no dead space): hero (3) → 2-up rows → full-width
-// Departments (5/row) → full-width Training.
+// ROLLBACK: previous bespoke layout preserved verbatim in TASnapshot_legacy.js.
 // =============================================
+
+const FONT = "'Inter', -apple-system, BlinkMacSystemFont, sans-serif";
+
+// Departments shown in the heatmap (the 6 the design shows), filtered to the
+// keys that actually exist in the structure.
+const DEPT_ROWS = [
+  ['dept_retail_auto', 'Retail Auto'],
+  ['dept_msme', 'MSME'],
+  ['dept_customer_accounts', 'Customer Accounts'],
+  ['dept_it', 'IT'],
+  ['dept_risk_cs', 'Risk & CS'],
+  ['dept_finance', 'Finance'],
+];
+// Hiring sources (label + field key).
+const SOURCE_ROWS = [
+  ['src_hrdf', 'HRDF'],
+  ['src_linkedin_bayt', 'LinkedIn & Bayt'],
+  ['src_referral', 'Referral'],
+  ['src_internal_posts', 'Internal Posts'],
+];
 
 export default function TASnapshot({ config, values }) {
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
@@ -24,7 +57,11 @@ export default function TASnapshot({ config, values }) {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  // Flat active field list (all sections) → for resolver + key lookups.
+  const [theme] = useState(() => (typeof localStorage !== 'undefined' ? localStorage.getItem('hcd-theme') : null) || 'dark');
+  const light = theme === 'light';
+  const k = useMemo(() => getSnapshotTheme(light), [light]);
+
+  // Flat active field list (all sections) → resolver + trend fetch + key lookups.
   const allFields = useMemo(() => {
     const out = [];
     for (const s of (config.sections || [])) {
@@ -47,8 +84,22 @@ export default function TASnapshot({ config, values }) {
     [allFields, values]
   );
 
-  // ---- value readers ----
-  // Formatted display for a field key ('—' when missing/unknown).
+  const moduleCode = config.code || config.moduleCode || 'TA';
+  const year = config.__year;
+  const month = Number(config.__month) || (new Date().getMonth() + 1);
+  const monthName = (buildMonthOptions().find((m) => m.value === String(config.__month)) || {}).label
+    || config.__monthName || MONTH_NAMES[month - 1] || '';
+
+  // Resolved monthly series for ALL fields (manual + computed) for the year.
+  const [trends, setTrends] = useState({});
+  useEffect(() => {
+    if (!year || allFields.length === 0) return undefined;
+    let cancelled = false;
+    fetchResolvedTrendSeries(moduleCode, allFields, year).then((m) => { if (!cancelled) setTrends(m); });
+    return () => { cancelled = true; };
+  }, [moduleCode, year, allFields]);
+
+  // ---- value readers (from the resolved current-month map) ----
   function disp(key) {
     const f = fieldByKey[key];
     if (!f) return '—';
@@ -56,7 +107,6 @@ export default function TASnapshot({ config, values }) {
     if (v === undefined || v === null || v === '') return '—';
     return formatValue(f, v);
   }
-  // Raw number for a field key (or null) — for math (sorting, source total, bars).
   function num(key) {
     const v = resolved[key];
     if (v === undefined || v === null || v === '') return null;
@@ -64,302 +114,118 @@ export default function TASnapshot({ config, values }) {
     return Number.isFinite(n) ? n : null;
   }
 
-  const monthName = (buildMonthOptions().find((m) => m.value === String(config.__month)) || {}).label
-    || config.__monthName || '';
+  // ---- series helpers ----
+  const at = (s, i) => (s && i >= 0 && Number.isFinite(s[i]) ? s[i] : null);
+  const sumSeries = (a, b) => MONTH_NAMES.map((_, i) => {
+    const x = at(a, i), y = at(b, i);
+    return (x == null && y == null) ? null : ((x || 0) + (y || 0));
+  });
+  const interviewsSeries = useMemo(() => sumSeries(trends.ov_interviews_ho, trends.ov_interviews_op), [trends]);
+  const interviewsNow = (num('ov_interviews_ho') || 0) + (num('ov_interviews_op') || 0);
+  const momPt = (series) => ({ cur: at(series, month - 1), prev: at(series, month - 2) });
+  const withPct = (s) => (s === '—' ? s : (/%\s*$/.test(s) ? s : `${s}%`));
 
-  // ---- Departments: sort by value desc, dim zeros ----
-  const DEPTS = [
-    ['dept_retail_auto', 'Retail Auto'], ['dept_msme', 'MSME'], ['dept_customer_accounts', 'Customer Accounts'],
-    ['dept_hr', 'HR'], ['dept_it', 'IT'], ['dept_st', 'S&T'], ['dept_audit', 'Audit'],
-    ['dept_risk_cs', 'Risk & CS'], ['dept_compliance', 'Compliance'], ['dept_dmo', 'DMO'],
-    ['dept_legal', 'Legal'], ['dept_finance', 'Finance'], ['dept_cx', 'CX'],
-    ['dept_marketing', 'Marketing'], ['dept_admin_services', 'Admin Services'],
-  ].filter(([k]) => fieldByKey[k]);
-  const deptsSorted = DEPTS
-    .map(([k, label]) => ({ k, label, n: num(k) }))
-    .sort((a, b) => (b.n ?? -1) - (a.n ?? -1));
+  const hasData = allFields.length > 0 && Object.keys(resolved || {}).length > 0;
 
-  // ---- Hiring source: bars relative to max + total ----
-  const SOURCES = [
-    ['src_hrdf', 'HRDF'], ['src_referral', 'Referral'],
-    ['src_linkedin_bayt', 'LinkedIn & Bayt'], ['src_internal_posts', 'Internal Posts'],
-  ].filter(([k]) => fieldByKey[k]);
-  const srcRows = SOURCES.map(([k, label]) => ({ k, label, n: num(k) ?? 0 })).sort((a, b) => b.n - a.n);
+  // ---- KPI cards ----
+  const kpis = [
+    { label: 'Hired Percentage', value: withPct(disp('hired_pct')), sub: `${disp('total_hired_ytd')} hired of ${disp('total_vacant')} vacancies`, series: trends.hired_pct, kind: 'pt', dir: 'up', color: k.goldInk },
+    { label: 'Total Hired (YTD)', value: disp('total_hired_ytd'), sub: `${disp('hired_in_month')} hired${monthName ? ` in ${monthName}` : ''}`, series: trends.total_hired_ytd, kind: 'count', dir: 'neutral', color: k.text },
+    { label: 'Avg. Time to Fill', value: disp('avg_time_to_fill') === '—' ? '—' : `${disp('avg_time_to_fill')}d`, sub: `HO ${disp('ov_time_to_fill_ho')} · OP ${disp('ov_time_to_fill_op')}`, series: trends.avg_time_to_fill, kind: 'count', dir: 'down', color: k.text },
+    { label: 'Interviews', value: fmtNum(interviewsNow), sub: `HO ${disp('ov_interviews_ho')} · OP ${disp('ov_interviews_op')}`, series: interviewsSeries, kind: 'count', dir: 'neutral', color: k.text },
+  ];
+
+  // ---- Hiring source bars ----
+  const srcRows = SOURCE_ROWS.filter(([key]) => fieldByKey[key]).map(([key, label]) => ({ key, label, n: num(key) || 0 }));
   const srcMax = srcRows.reduce((m, r) => Math.max(m, r.n), 0) || 1;
   const srcTotal = srcRows.reduce((s, r) => s + r.n, 0);
 
-  // ---- Gender bar widths ----
-  const femalePct = num('female_pct');
-  const malePct = num('male_pct');
-  const fW = femalePct == null ? 0 : femalePct;
-  const mW = malePct == null ? 0 : malePct;
+  // ---- Department heatmap rows ----
+  const deptRows = DEPT_ROWS.filter(([key]) => fieldByKey[key]).map(([key, label]) => ({ key, label }));
 
-  // ---- Matrix cell helpers ----
-  function mtx(row, col) {
-    const key = `mtx_${row}_${col}`;
-    const f = fieldByKey[key];
-    const computed = f && f.source === 'computed';
-    return { text: disp(key), computed };
-  }
+  // ---- MoM rows (current vs previous month from the resolved series) ----
+  const momRows = [
+    { label: 'Hired', ...momPt(trends.hired_in_month), kind: 'count', dir: 'neutral' },
+    { label: 'Avg. time to fill', ...momPt(trends.avg_time_to_fill), kind: 'count', dir: 'down' },
+    { label: 'Interviews', ...momPt(interviewsSeries), kind: 'count', dir: 'neutral' },
+    { label: 'Open vacancies', ...momPt(trends.mtx_total_remaining), kind: 'count', dir: 'down' },
+    { label: 'Internal movement', ...momPt(trends.internal_total), kind: 'count', dir: 'neutral' },
+  ];
+
+  // ---- Tiles ----
+  const tiles = [
+    { label: 'Vacant', value: disp('total_vacant'), color: k.goldInk },
+    { label: 'Filled', value: disp('total_hired_ytd'), color: k.text },
+    { label: 'Remaining', value: disp('mtx_total_remaining'), color: k.goldInk },
+    { label: 'Trainees', value: disp('total_trainees'), color: k.text },
+    { label: 'Trainees hired', value: disp('trainees_hired'), color: k.goldInk },
+    { label: 'Female hired', value: withPct(disp('female_pct')), color: k.text },
+  ];
 
   return (
-    <div style={S.wrap}>
-      {/* HERO (3 cards) — page header (title + month/status badges) is
-          provided by the live ModulePage; no internal title here to avoid
-          duplication. `monthName` is still used by the hero subline below. */}
-      <div style={{ ...S.hero, ...(isMobile ? S.heroMobile : {}) }}>
-        <div style={S.kpi}>
-          <div style={S.kpiAccent} />
-          <div style={S.kpiLbl}>Hired Percentage</div>
-          <div style={{ ...S.kpiVal, color: '#F3C036' }}>{disp('hired_pct')}</div>
-          <div style={S.kpiSub}>{disp('total_hired_ytd')} hired of {disp('total_vacant')} vacancies</div>
+    <div style={{ maxWidth: 1140, margin: '0 auto', padding: '4px 0 40px', fontFamily: FONT, color: k.text }}>
+      {!hasData ? (
+        <div style={panelStyle(k, { padding: '48px 24px', alignItems: 'center' })}>
+          <div style={{ fontSize: 14, color: k.muted }}>No data to display for this period.</div>
         </div>
-        <div style={S.kpi}>
-          <div style={S.kpiAccent} />
-          <div style={S.kpiLbl}>Total Hired (YTD)</div>
-          <div style={S.kpiVal}>{disp('total_hired_ytd')}</div>
-          <div style={S.kpiSub}>{disp('hired_in_month')} hired{monthName ? ` in ${monthName}` : ''}</div>
-        </div>
-        <div style={S.kpi}>
-          <div style={S.kpiAccent} />
-          <div style={S.kpiLbl}>Avg. Time to Fill</div>
-          <div style={S.kpiVal}>{disp('avg_time_to_fill')}<span style={S.kpiUnit}> days</span></div>
-          <div style={S.kpiSub}>HO {disp('ov_time_to_fill_ho')} · OP {disp('ov_time_to_fill_op')}</div>
-        </div>
-      </div>
+      ) : (
+        <>
+          {/* KPI cards */}
+          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr 1fr' : 'repeat(4, minmax(0, 1fr))', gap: isMobile ? 10 : 14, marginBottom: 16 }}>
+            {kpis.map((c) => {
+              const d = seriesDelta(c.series);
+              const deltaStr = d == null ? null : fmtDelta(d, c.kind);
+              const ds = d == null ? null : deltaStyle(k, d, c.dir);
+              return (
+                <div key={c.label} style={panelStyle(k, { padding: isMobile ? 14 : '18px 20px', gap: 10 })}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <div style={{ fontSize: isMobile ? 9.5 : 10.5, fontWeight: 700, letterSpacing: '1.3px', textTransform: 'uppercase', color: k.muted }}>{c.label}</div>
+                    {deltaStr && ds && (
+                      <div style={{ padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap', background: ds.bg, color: ds.color }}>{deltaStr}</div>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+                      <div style={{ fontSize: isMobile ? 24 : 32, fontWeight: 800, letterSpacing: '-1px', lineHeight: 1, color: c.color, fontVariantNumeric: 'tabular-nums' }}>{c.value}</div>
+                      <div style={{ fontSize: 11.5, color: k.muted }}>{c.sub}</div>
+                    </div>
+                    {!isMobile && <Sparkline series={c.series} />}
+                  </div>
+                  {isMobile && <Sparkline series={c.series} stretch />}
+                </div>
+              );
+            })}
+          </div>
 
-      {/* ROW: Vacancies & Hired | Overview HO/OP */}
-      <div style={{ ...S.brow, ...(isMobile ? S.browMobile : {}) }}>
-        <div style={S.card}>
-          <div style={S.cardAccent} />
-          <h2 style={S.h2}>Vacancies &amp; Hired</h2>
-          <div style={{ ...S.funnels, ...(isMobile ? { gridTemplateColumns: '1fr 1fr' } : {}) }}>
-            <div>
-              <div style={S.funnelLbl}>Vacancies</div>
-              <div style={S.funnelBig}>{disp('total_vacant')}</div>
-              <div style={S.funnelRow}><span>New Position</span><b style={S.funnelB}>{disp('new_position_vacant')}</b></div>
-              <div style={S.funnelRow}><span>Replacement</span><b style={S.funnelB}>{disp('replacement_vacant')}</b></div>
+          <TrendChart
+            k={k} isMobile={isMobile} title="Hired per month" year={year}
+            series={trends.hired_in_month} currentMonth={month}
+            currentValue={num('hired_in_month')} format={fmtNum}
+          />
+
+          <BarsPanel
+            k={k} isMobile={isMobile} title="Hiring source" sub={`${fmtNum(srcTotal)} total`}
+            rows={srcRows.map((r) => ({ label: r.label, value: disp(r.key), width: (r.n / srcMax) * 100 }))}
+          />
+
+          <MonthlyHeatmap k={k} isMobile={isMobile} title="Hired by department" rows={deptRows} trends={trends} format={fmtNum} />
+
+          <MoMTable k={k} isMobile={isMobile} title="Month over month" month={month} hasPrev rows={momRows} format={fmtNum} />
+
+          {/* Tiles */}
+          <div style={panelStyle(k, { padding: isMobile ? 16 : '22px 24px', gap: 14, marginBottom: 16 })}>
+            <div style={{ fontSize: 15, fontWeight: 700, color: k.text }}>Vacancies, training &amp; mobility</div>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(3, minmax(0,1fr))' : 'repeat(6, minmax(0,1fr))', gap: isMobile ? 8 : 10 }}>
+              {tiles.map((t) => (
+                <div key={t.label} style={{ padding: isMobile ? '12px 6px' : 14, borderRadius: 12, background: k.inset, border: `1px solid ${k.border}`, display: 'flex', flexDirection: 'column', gap: 3, textAlign: 'center' }}>
+                  <div style={{ fontSize: isMobile ? 20 : 24, fontWeight: 800, color: t.color, fontVariantNumeric: 'tabular-nums' }}>{t.value}</div>
+                  <div style={{ fontSize: isMobile ? 9.5 : 10.5, fontWeight: 600, letterSpacing: '0.4px', textTransform: 'uppercase', color: k.muted }}>{t.label}</div>
+                </div>
+              ))}
             </div>
-            <div>
-              <div style={S.funnelLbl}>Hired</div>
-              <div style={S.funnelBig}>{disp('total_hired_ytd')}</div>
-              <div style={S.funnelRow}><span>New Position</span><b style={S.funnelB}>{disp('new_position_hired')}</b></div>
-              <div style={S.funnelRow}><span>Replacement</span><b style={S.funnelB}>{disp('replacement_hired')}</b></div>
-            </div>
           </div>
-        </div>
-
-        <div style={S.card}>
-          <div style={S.cardAccent} />
-          <h2 style={S.h2}>Overview — HO vs OP</h2>
-          <div style={S.tableScroll}>
-            <table style={S.hoop}>
-              <thead>
-                <tr><th style={S.hoopThL}>Metric</th><th style={S.hoopTh}>HO</th><th style={S.hoopTh}>OP</th></tr>
-              </thead>
-              <tbody>
-                {[
-                  ['Hired', 'ov_hired_ho', 'ov_hired_op'],
-                  ['Time to Fill', 'ov_time_to_fill_ho', 'ov_time_to_fill_op'],
-                  ['Interviews', 'ov_interviews_ho', 'ov_interviews_op'],
-                  ['Induction Program', 'ov_induction_ho', 'ov_induction_op'],
-                ].map(([label, hoK, opK]) => (
-                  <tr key={label}>
-                    <td style={S.hoopTdL}>{label}</td>
-                    <td style={S.hoopTdN}>{disp(hoK)}</td>
-                    <td style={S.hoopTdN}>{disp(opK)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      {/* ROW: Matrix | Hiring Source */}
-      <div style={{ ...S.brow, ...(isMobile ? S.browMobile : {}) }}>
-        <div style={S.card}>
-          <div style={S.cardAccent} />
-          <h2 style={S.h2}>Vacant / Filled / Remaining</h2>
-          <div style={S.tableScroll}>
-            <table style={S.mtx}>
-              <thead>
-                <tr>
-                  <th style={S.mtxThL}>Location</th>
-                  <th style={S.mtxTh}>Vacant</th><th style={S.mtxTh}>Filled</th><th style={S.mtxTh}>Remaining</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[['head_office', 'Head Office', false], ['operation', 'Operation', false], ['total', 'Total', true]].map(([row, label, isTotal]) => (
-                  <tr key={row}>
-                    <td style={{ ...S.mtxTdL, ...(isTotal ? S.mtxTotalCell : {}) }}>{label}</td>
-                    {['vacant', 'filled', 'remaining'].map((col) => {
-                      const c = mtx(row, col);
-                      return (
-                        <td key={col} style={{ ...S.mtxTdN, ...(isTotal ? S.mtxTotalCell : {}), ...(c.computed ? S.mtxCalc : {}) }}>
-                          {c.text}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div style={S.card}>
-          <div style={S.cardAccent} />
-          <h2 style={S.h2}>Hiring Source</h2>
-          <div style={S.src}>
-            {srcRows.map((r) => (
-              <div key={r.k} style={S.srcR}>
-                <span style={S.srcNm}>{r.label}</span>
-                <span style={S.srcTrack}><span style={{ ...S.srcFill, width: `${Math.round((r.n / srcMax) * 100)}%` }} /></span>
-                <span style={S.srcV}>{disp(r.k)}</span>
-              </div>
-            ))}
-          </div>
-          <div style={S.srcTotal}><span>Total Sources</span><span style={S.srcTotalV}>{srcTotal.toLocaleString('en-US')}</span></div>
-        </div>
-      </div>
-
-      {/* ROW: Gender | Internal Mobility */}
-      <div style={{ ...S.brow, ...(isMobile ? S.browMobile : {}) }}>
-        <div style={S.card}>
-          <div style={S.cardAccent} />
-          <h2 style={S.h2}>Gender of Hired</h2>
-          <div style={S.gbar}>
-            <div style={{ ...S.gbarF, width: `${fW}%` }}>{femalePct == null ? '' : disp('female_pct')}</div>
-            <div style={{ ...S.gbarM, width: `${mW}%` }}>{malePct == null ? '' : disp('male_pct')}</div>
-          </div>
-          <div style={S.glegend}>
-            <span>● Female {disp('female_pct')}</span>
-            <span>Male {disp('male_pct')} ●</span>
-          </div>
-        </div>
-
-        <div style={S.card}>
-          <div style={S.cardAccent} />
-          <h2 style={S.h2}>Internal Mobility</h2>
-          <div style={S.row2}>
-            <div><div style={S.row2N}>{disp('internal_job_post')}</div><div style={S.row2L}>Internal Job Posts</div></div>
-            <div><div style={S.row2N}>{disp('internal_total')}</div><div style={S.row2L}>Total Movement</div></div>
-          </div>
-          <div style={S.tableScroll}>
-            <table style={S.hoop}>
-              <thead><tr><th style={S.hoopTh}>HO</th><th style={S.hoopTh}>OP</th></tr></thead>
-              <tbody><tr><td style={S.hoopTdN}>{disp('internal_ho')}</td><td style={S.hoopTdN}>{disp('internal_op')}</td></tr></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      {/* FULL WIDTH: Hired by Department (5 per row) */}
-      <div style={{ ...S.card, marginBottom: 18 }}>
-        <div style={S.cardAccent} />
-        <h2 style={S.h2}>Hired by Department</h2>
-        <div style={{ ...S.depts5, ...(isMobile ? S.depts5Mobile : {}) }}>
-          {deptsSorted.map((d) => (
-            <div key={d.k} style={S.dept}>
-              <span>{d.label}</span>
-              <span style={{ ...S.deptC, ...((d.n === 0 || d.n == null) ? S.deptZero : {}) }}>{disp(d.k)}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* FULL WIDTH: Training & Outcomes */}
-      <div style={S.card}>
-        <div style={S.cardAccent} />
-        <h2 style={S.h2}>Training &amp; Outcomes</h2>
-        <div style={{ ...S.trainWrap, ...(isMobile ? { flexDirection: 'column', alignItems: 'stretch' } : {}) }}>
-          <div style={{ ...S.row2, margin: 0 }}>
-            <div><div style={S.row2N}>{disp('total_trainees')}</div><div style={S.row2L}>Total Trainees</div></div>
-            <div><div style={S.row2N}>{disp('trainees_hired')}</div><div style={S.row2L}>Trainees Hired</div></div>
-          </div>
-          <div style={{ ...S.tgrid, flex: 1, minWidth: isMobile ? 0 : 320 }}>
-            <div style={S.tcell}><div style={S.tcellN}>{disp('coop')}</div><div style={S.tcellL}>Coop</div></div>
-            <div style={S.tcell}><div style={S.tcellN}>{disp('tamheer')}</div><div style={S.tcellL}>Tamheer</div></div>
-            <div style={S.tcell}><div style={S.tcellN}>{disp('summer')}</div><div style={S.tcellL}>Summer</div></div>
-          </div>
-        </div>
-      </div>
+        </>
+      )}
     </div>
   );
 }
-
-// =============================================
-// Styles (match the approved mockup)
-// =============================================
-const ACCENT = 'linear-gradient(90deg, #F3C036, #ec4899, #a855f7)';
-const S = {
-  wrap: { maxWidth: 1100, margin: '0 auto', padding: '4px 0 40px', fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif", color: '#fff' },
-
-  card: { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 16, padding: '22px 24px', position: 'relative', overflow: 'hidden' },
-  cardAccent: { content: '', position: 'absolute', top: 0, left: 0, right: 0, height: 3, background: ACCENT, opacity: 0.7 },
-  h2: { fontSize: 12, fontWeight: 700, letterSpacing: '1.4px', color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', marginBottom: 16 },
-
-  hero: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16, marginBottom: 20 },
-  heroMobile: { gridTemplateColumns: '1fr' },
-  kpi: { background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 16, padding: 22, position: 'relative', overflow: 'hidden' },
-  kpiAccent: { position: 'absolute', top: 0, left: 0, right: 0, height: 3, background: ACCENT },
-  kpiLbl: { fontSize: 11, fontWeight: 700, letterSpacing: '1px', color: 'rgba(255,255,255,0.55)', textTransform: 'uppercase' },
-  kpiVal: { fontSize: 42, fontWeight: 800, letterSpacing: '-1px', marginTop: 6, color: '#fff', fontVariantNumeric: 'tabular-nums' },
-  kpiUnit: { fontSize: 18, fontWeight: 700 },
-  kpiSub: { fontSize: 12, color: 'rgba(255,255,255,0.5)', marginTop: 6 },
-
-  brow: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18, marginBottom: 18, alignItems: 'stretch' },
-  browMobile: { gridTemplateColumns: '1fr' },
-
-  funnels: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 },
-  funnelLbl: { fontSize: 11, color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: 4 },
-  funnelBig: { fontSize: 30, fontWeight: 800, color: '#F3C036' },
-  funnelRow: { display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '7px 0', borderTop: '1px solid rgba(255,255,255,0.07)', color: 'rgba(255,255,255,0.75)' },
-  funnelB: { color: '#fff' },
-
-  tableScroll: { overflowX: 'auto', width: '100%', WebkitOverflowScrolling: 'touch' },
-  hoop: { width: '100%', borderCollapse: 'separate', borderSpacing: '0 7px' },
-  hoopTh: { fontSize: 10, letterSpacing: '1px', color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', textAlign: 'right', padding: '0 14px', fontWeight: 700 },
-  hoopThL: { fontSize: 10, letterSpacing: '1px', color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', textAlign: 'left', padding: '0 14px', fontWeight: 700 },
-  hoopTdL: { background: 'rgba(255,255,255,0.03)', padding: '10px 14px', fontSize: 14, color: 'rgba(255,255,255,0.75)', borderRadius: '9px 0 0 9px' },
-  hoopTdN: { background: 'rgba(255,255,255,0.03)', padding: '10px 14px', fontSize: 14, textAlign: 'right', fontWeight: 700, borderRadius: '0 9px 9px 0', fontVariantNumeric: 'tabular-nums' },
-
-  mtx: { width: '100%', borderCollapse: 'separate', borderSpacing: '0 7px' },
-  mtxTh: { fontSize: 10, letterSpacing: '1px', color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', textAlign: 'right', padding: '0 14px', fontWeight: 700 },
-  mtxThL: { fontSize: 10, letterSpacing: '1px', color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', textAlign: 'left', padding: '0 14px', fontWeight: 700 },
-  mtxTdL: { background: 'rgba(255,255,255,0.03)', padding: '11px 14px', fontSize: 15, color: 'rgba(255,255,255,0.8)', borderRadius: '9px 0 0 9px' },
-  mtxTdN: { background: 'rgba(255,255,255,0.03)', padding: '11px 14px', fontSize: 15, textAlign: 'right', fontWeight: 700, borderRadius: '0 9px 9px 0', fontVariantNumeric: 'tabular-nums' },
-  mtxCalc: { color: '#F3C036' },
-  mtxTotalCell: { background: 'rgba(243,192,54,0.08)' },
-
-  depts5: { display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 9 },
-  depts5Mobile: { gridTemplateColumns: 'repeat(2, 1fr)' },
-  dept: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 8, padding: '9px 12px', fontSize: 13 },
-  deptC: { fontWeight: 800, color: '#F3C036' },
-  deptZero: { color: 'rgba(255,255,255,0.3)' },
-
-  src: { display: 'flex', flexDirection: 'column', gap: 10 },
-  srcR: { display: 'flex', alignItems: 'center', gap: 10 },
-  srcNm: { width: 130, fontSize: 13, color: 'rgba(255,255,255,0.8)' },
-  srcTrack: { flex: 1, height: 10, background: 'rgba(255,255,255,0.06)', borderRadius: 6, overflow: 'hidden' },
-  srcFill: { display: 'block', height: '100%', background: 'linear-gradient(90deg, #F3C036, #ec4899)' },
-  srcV: { width: 34, textAlign: 'right', fontWeight: 800, color: '#F3C036', fontSize: 14 },
-  srcTotal: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, paddingTop: 12, borderTop: '1px solid rgba(255,255,255,0.12)', fontSize: 14, fontWeight: 800 },
-  srcTotalV: { color: '#F3C036', fontSize: 18 },
-
-  gbar: { display: 'flex', height: 38, borderRadius: 9, overflow: 'hidden', marginTop: 4 },
-  gbarF: { background: 'linear-gradient(90deg, #ec4899, #f472b6)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 13, minWidth: 0 },
-  gbarM: { background: 'linear-gradient(90deg, #3b82f6, #60a5fa)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 13, minWidth: 0 },
-  glegend: { display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'rgba(255,255,255,0.6)', marginTop: 8 },
-
-  row2: { display: 'flex', gap: 24, marginBottom: 8 },
-  row2N: { fontSize: 26, fontWeight: 800, color: '#F3C036', fontVariantNumeric: 'tabular-nums' },
-  row2L: { fontSize: 11, color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' },
-
-  trainWrap: { display: 'flex', alignItems: 'center', gap: 32, flexWrap: 'wrap' },
-  tgrid: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 },
-  tcell: { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 9, padding: 12, textAlign: 'center' },
-  tcellN: { fontSize: 22, fontWeight: 800, fontVariantNumeric: 'tabular-nums' },
-  tcellL: { fontSize: 11, color: 'rgba(255,255,255,0.5)', marginTop: 3 },
-};
