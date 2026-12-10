@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { FIELDS, formatNumber } from '../config/hrOpsFields';
+import { resolveComputedValues } from '../engine/computers';
 import { dashboardsAPI } from '../services/api';
 import Dropdown from './Dropdown';
 import {
   MONTH_NAMES,
   MONTH_ABBR,
   getSnapshotTheme,
-  fetchTrendSeries,
+  fetchResolvedTrendSeries,
   Sparkline,
   TrendChart,
   MonthlyHeatmap,
@@ -27,7 +28,7 @@ import {
 // The reusable time-series panels (Sparkline, TrendChart, MonthlyHeatmap,
 // MoMTable) + the trend fetch/assemble + theme tokens now live in the SHARED
 // ./snapshotTrends module. HR Ops is its first consumer: it supplies its own
-// field-key maps (TREND_KEYS, HEATMAP_ROWS, MoM rows, tiles) and composes the
+// field list + maps (FIELDS, HEATMAP_ROWS, MoM rows, tiles) and composes the
 // shared panels. TA / L&D / HR Systems become thin wrappers that do the same
 // with their own keys — no panel rebuild.
 //
@@ -35,12 +36,8 @@ import {
 // HROpsSnapshot_legacy.js (unreferenced).
 // =============================================
 
-// Monthly trends fetched for the selected year (11 calls, all non-fatal).
-const TREND_KEYS = [
-  'total_employees', 'outsource_count', 'saudization_pct', 'turnover_overall_pct', 'total_handled_requests',
-  'help_desk_request', 'letters', 'contract_renewal', 'iqama_renewal', 'exit_re_entry', 'family_visit',
-];
-// Services shown in the heatmap (label + field key).
+// Services shown in the heatmap (label + field key). These are manual (stored)
+// fields; their monthly series come straight from getTrends.
 const HEATMAP_ROWS = [
   { key: 'help_desk_request', label: 'Help Desk' },
   { key: 'letters', label: 'Letters' },
@@ -132,7 +129,9 @@ export default function HROpsSnapshot({
       .then((data) => {
         if (cancelled) return;
         setSnapshot(data);
-        setValues(valuesFromPublished(data));
+        // Resolve computed fields (total_handled_requests, *_pct, …) which are
+        // never stored — otherwise they render blank.
+        setValues(resolveComputedValues(FIELDS, valuesFromPublished(data), FIELDS));
       })
       .catch((err) => {
         if (cancelled) return;
@@ -156,11 +155,13 @@ export default function HROpsSnapshot({
     if (!selectedYear || !selectedMonth) return undefined;
     let cancelled = false;
 
-    fetchTrendSeries('HR_OPS', TREND_KEYS, selectedYear).then((m) => { if (!cancelled) setTrends(m); });
+    // Resolved series for ALL fields (manual + computed) across the year — one
+    // getTrends per manual field, then computed fields resolved per month.
+    fetchResolvedTrendSeries('HR_OPS', FIELDS, selectedYear).then((m) => { if (!cancelled) setTrends(m); });
 
     const [py, pm] = selectedMonth <= 1 ? [selectedYear - 1, 12] : [selectedYear, selectedMonth - 1];
     dashboardsAPI.getPublished('HR_OPS', py, pm)
-      .then((d) => { if (!cancelled) setPrevValues(valuesFromPublished(d)); })
+      .then((d) => { if (!cancelled) setPrevValues(resolveComputedValues(FIELDS, valuesFromPublished(d), FIELDS)); })
       .catch(() => { if (!cancelled) setPrevValues({}); });
 
     return () => { cancelled = true; };
