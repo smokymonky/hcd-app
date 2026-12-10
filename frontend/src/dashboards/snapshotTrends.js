@@ -333,10 +333,18 @@ export function MoMTable({ k, isMobile, title, month, rows = [], hasPrev = true,
         <div style={{ fontSize: 11.5, color: k.muted }}>{MONTH_ABBR[month - 1]} vs {MONTH_ABBR[((month - 2) + 12) % 12]}</div>
       </div>
       {rows.map((r) => {
-        const d = num(r.cur) - num(r.prev);
-        const show = hasPrev && Number.isFinite(d);
+        // Tolerate a null/undefined prev (or cur) per row — e.g. when a monthly
+        // series has no prior point — showing '—' instead of a bogus delta.
+        const hasD = hasPrev
+          && r.cur !== null && r.cur !== undefined
+          && r.prev !== null && r.prev !== undefined
+          && Number.isFinite(Number(r.cur)) && Number.isFinite(Number(r.prev));
+        const d = hasD ? Number(r.cur) - Number(r.prev) : 0;
+        const show = hasD;
         const ds = deltaStyle(k, d, r.dir);
-        const curStr = r.suffix === '%' ? `${format(r.cur)}%` : format(r.cur);
+        const curStr = (r.cur === null || r.cur === undefined)
+          ? '—'
+          : (r.suffix === '%' ? `${format(r.cur)}%` : format(r.cur));
         return (
           <div key={r.label} style={{ display: 'grid', gridTemplateColumns: `minmax(0,1fr) ${isMobile ? 64 : 70}px ${isMobile ? 64 : 70}px`, alignItems: 'center', padding: '11px 0', borderBottom: `1px solid ${k.border}`, fontSize: 13 }}>
             <span style={{ color: k.muted }}>{r.label}</span>
@@ -346,6 +354,41 @@ export function MoMTable({ k, isMobile, title, month, rows = [], hasPrev = true,
         );
       })}
       {!hasPrev && <div style={{ fontSize: 11, color: k.faint, paddingTop: 8 }}>No {prevMonthName} data published — deltas unavailable.</div>}
+    </div>
+  );
+}
+
+// BarsPanel — horizontal ranked bars with an optional target marker + note.
+// Props: k, isMobile, title, sub, format (fn),
+//        rows ([{ label, value, width (0-100), target? (0-100), note? }]).
+// Shared across TA (Hiring source), L&D (Targets & compliance), HR-Sys (System
+// health). `value` is already display-ready (string/number); `width`/`target`
+// are 0–100 percentages.
+export function BarsPanel({ k, isMobile, title, sub, rows = [], format = fmtNum }) {
+  const clampPct = (x) => Math.max(0, Math.min(100, Number(x) || 0));
+  return (
+    <div style={panelStyle(k, { padding: isMobile ? 16 : '22px 24px', gap: 14, marginBottom: 16 })}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <div style={{ fontSize: 15, fontWeight: 700, color: k.text }}>{title}</div>
+        {sub ? <div style={{ fontSize: 11.5, color: k.muted }}>{sub}</div> : null}
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {rows.map((b) => (
+          <div key={b.label} style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, fontSize: 13 }}>
+              <span style={{ color: k.muted }}>{b.label}</span>
+              <span style={{ fontWeight: 800, fontSize: 15, color: k.text }}>{typeof b.value === 'number' ? format(b.value) : b.value}</span>
+            </div>
+            <div style={{ position: 'relative', height: 10, borderRadius: 5, background: k.border }}>
+              <div style={{ height: '100%', width: `${clampPct(b.width)}%`, borderRadius: 5, background: 'linear-gradient(90deg,#F3C036,#f7d572)' }} />
+              {b.target !== undefined && b.target !== null && b.target !== '' && (
+                <div style={{ position: 'absolute', top: -3, bottom: -3, left: `${clampPct(b.target)}%`, width: 2, borderRadius: 1, background: k.text }} />
+              )}
+            </div>
+            {b.note ? <div style={{ fontSize: 11, color: k.faint }}>{b.note}</div> : null}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
