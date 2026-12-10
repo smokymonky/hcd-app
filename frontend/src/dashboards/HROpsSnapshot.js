@@ -15,6 +15,7 @@ import {
   panelStyle,
   seriesDelta,
   fmtDelta,
+  deltaStyle,
   num,
 } from './snapshotTrends';
 
@@ -288,10 +289,10 @@ function renderKpis(k, v, trends, isMobile) {
   const saudMet = tv != null && num(v.saudization_pct) >= tv;
 
   const cards = [
-    { label: 'Total Headcount', value: fmt(num(v.total_employees) + num(v.outsource_count)), sub: `${fmt(v.total_employees)} emp + ${fmt(v.outsource_count)} outsource`, series: hcSeries, kind: 'count', goodUp: true, color: k.text },
-    { label: 'Saudization', value: v.saudization_pct !== undefined && v.saudization_pct !== '' ? `${fmt(v.saudization_pct)}%` : '—', sub: tv != null ? `Target ${tv}%${saudMet ? ' · met' : ''}` : 'Nationalization rate', series: trends.saudization_pct, kind: 'pt', goodUp: true, color: k.goldInk },
-    { label: 'Turnover', value: v.turnover_overall_pct !== undefined && v.turnover_overall_pct !== '' ? `${fmt(v.turnover_overall_pct)}%` : '—', sub: `HO ${v.turnover_ho_pct ? fmt(v.turnover_ho_pct) + '%' : '—'} · OP ${v.turnover_op_pct ? fmt(v.turnover_op_pct) + '%' : '—'}`, series: trends.turnover_overall_pct, kind: 'pt', goodUp: false, color: k.text },
-    { label: 'Service Requests', value: fmt(v.total_handled_requests), sub: '17 categories', series: trends.total_handled_requests, kind: 'count', goodUp: true, color: k.text },
+    { label: 'Total Headcount', value: fmt(num(v.total_employees) + num(v.outsource_count)), sub: `${fmt(v.total_employees)} emp + ${fmt(v.outsource_count)} outsource`, series: hcSeries, kind: 'count', dir: 'neutral', color: k.text },
+    { label: 'Saudization', value: v.saudization_pct !== undefined && v.saudization_pct !== '' ? `${fmt(v.saudization_pct)}%` : '—', sub: tv != null ? `Target ${tv}%${saudMet ? ' · met' : ''}` : 'Nationalization rate', series: trends.saudization_pct, kind: 'pt', dir: 'up', color: k.goldInk },
+    { label: 'Turnover', value: v.turnover_overall_pct !== undefined && v.turnover_overall_pct !== '' ? `${fmt(v.turnover_overall_pct)}%` : '—', sub: `HO ${v.turnover_ho_pct ? fmt(v.turnover_ho_pct) + '%' : '—'} · OP ${v.turnover_op_pct ? fmt(v.turnover_op_pct) + '%' : '—'}`, series: trends.turnover_overall_pct, kind: 'pt', dir: 'down', color: k.text },
+    { label: 'Service Requests', value: fmt(v.total_handled_requests), sub: '17 categories', series: trends.total_handled_requests, kind: 'count', dir: 'neutral', color: k.text },
   ];
 
   return (
@@ -299,13 +300,13 @@ function renderKpis(k, v, trends, isMobile) {
       {cards.map((c) => {
         const d = seriesDelta(c.series);
         const deltaStr = d == null ? null : fmtDelta(d, c.kind);
-        const deltaGood = d == null ? true : (c.goodUp ? d >= 0 : d <= 0);
+        const ds = d == null ? null : deltaStyle(k, d, c.dir);
         return (
           <div key={c.label} style={panelStyle(k, { padding: isMobile ? 14 : '18px 20px', gap: 10 })}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <div style={{ fontSize: isMobile ? 9.5 : 10.5, fontWeight: 700, letterSpacing: '1.3px', textTransform: 'uppercase', color: k.muted }}>{c.label}</div>
-              {deltaStr && (
-                <div style={{ padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: deltaGood ? 'rgba(34,197,94,.14)' : 'rgba(239,68,68,.14)', color: deltaGood ? k.green : k.red }}>{deltaStr}</div>
+              {deltaStr && ds && (
+                <div style={{ padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: ds.bg, color: ds.color }}>{deltaStr}</div>
               )}
             </div>
             <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10 }}>
@@ -325,12 +326,12 @@ function renderKpis(k, v, trends, isMobile) {
 
 function momRows(v, p) {
   return [
-    { label: 'Total headcount', cur: num(v.total_employees) + num(v.outsource_count), prev: num(p.total_employees) + num(p.outsource_count), kind: 'count', goodUp: true },
-    { label: 'Saudization', cur: num(v.saudization_pct), prev: num(p.saudization_pct), kind: 'pt', goodUp: true, suffix: '%' },
-    { label: 'Turnover HO', cur: num(v.turnover_ho_pct), prev: num(p.turnover_ho_pct), kind: 'pt', goodUp: false, suffix: '%' },
-    { label: 'Turnover OP', cur: num(v.turnover_op_pct), prev: num(p.turnover_op_pct), kind: 'pt', goodUp: false, suffix: '%' },
-    { label: 'Service requests', cur: num(v.total_handled_requests), prev: num(p.total_handled_requests), kind: 'count', goodUp: true },
-    { label: 'New profiles', cur: num(v.new_employee_profiles_ho) + num(v.new_employee_profiles_op), prev: num(p.new_employee_profiles_ho) + num(p.new_employee_profiles_op), kind: 'count', goodUp: true },
+    { label: 'Total headcount', cur: num(v.total_employees) + num(v.outsource_count), prev: num(p.total_employees) + num(p.outsource_count), kind: 'count', dir: 'neutral' },
+    { label: 'Saudization', cur: num(v.saudization_pct), prev: num(p.saudization_pct), kind: 'pt', dir: 'up', suffix: '%' },
+    { label: 'Turnover HO', cur: num(v.turnover_ho_pct), prev: num(p.turnover_ho_pct), kind: 'pt', dir: 'down', suffix: '%' },
+    { label: 'Turnover OP', cur: num(v.turnover_op_pct), prev: num(p.turnover_op_pct), kind: 'pt', dir: 'down', suffix: '%' },
+    { label: 'Service requests', cur: num(v.total_handled_requests), prev: num(p.total_handled_requests), kind: 'count', dir: 'neutral' },
+    { label: 'New profiles', cur: num(v.new_employee_profiles_ho) + num(v.new_employee_profiles_op), prev: num(p.new_employee_profiles_ho) + num(p.new_employee_profiles_op), kind: 'count', dir: 'neutral' },
   ];
 }
 
