@@ -142,6 +142,18 @@ export function fmtDelta(d, kind) {
   return `${sign}${Math.round(d)}`;
 }
 
+// Delta color/chip by DIRECTION semantics (shared so #03 modules reuse it):
+//   'neutral' (or a 0 delta) → grey, no good/bad implication
+//   'up'   → rising is good  → green when d > 0, red otherwise
+//   'down' → falling is good → green when d < 0, red otherwise
+export function deltaStyle(k, d, dir) {
+  if (dir === 'neutral' || d === 0) return { color: k.muted, bg: 'transparent' };
+  const good = dir === 'down' ? d < 0 : d > 0;
+  return good
+    ? { color: k.green, bg: 'rgba(34,197,94,.14)' }
+    : { color: k.red, bg: 'rgba(239,68,68,.14)' };
+}
+
 // Sparkline path (line + filled area) from a numeric series (null gaps ok).
 export function sparkPath(series, w = 110, h = 40, pad = 4) {
   const vals = (Array.isArray(series) ? series : []).filter((v) => Number.isFinite(v));
@@ -311,7 +323,7 @@ export function MonthlyHeatmap({ k, isMobile, title, rows = [], trends = {}, for
 
 // MoMTable — month-over-month rows with colored deltas.
 // Props: k, isMobile, title, month (1-12), hasPrev (bool), format (fn),
-//        rows ([{label, cur, prev, kind:'pt'|'count', goodUp:bool, suffix?}]).
+//        rows ([{label, cur, prev, kind:'pt'|'count', dir:'up'|'down'|'neutral', suffix?}]).
 export function MoMTable({ k, isMobile, title, month, rows = [], hasPrev = true, format = fmtNum }) {
   const prevMonthName = MONTH_NAMES[((month - 2) + 12) % 12];
   return (
@@ -323,13 +335,13 @@ export function MoMTable({ k, isMobile, title, month, rows = [], hasPrev = true,
       {rows.map((r) => {
         const d = num(r.cur) - num(r.prev);
         const show = hasPrev && Number.isFinite(d);
-        const good = r.goodUp ? d >= 0 : d <= 0;
+        const ds = deltaStyle(k, d, r.dir);
         const curStr = r.suffix === '%' ? `${format(r.cur)}%` : format(r.cur);
         return (
           <div key={r.label} style={{ display: 'grid', gridTemplateColumns: `minmax(0,1fr) ${isMobile ? 64 : 70}px ${isMobile ? 64 : 70}px`, alignItems: 'center', padding: '11px 0', borderBottom: `1px solid ${k.border}`, fontSize: 13 }}>
             <span style={{ color: k.muted }}>{r.label}</span>
             <span style={{ textAlign: 'right', fontWeight: 700, color: k.text }}>{curStr}</span>
-            <span style={{ textAlign: 'right', fontWeight: 700, color: show ? (good ? k.green : k.red) : k.faint }}>{show ? fmtDelta(d, r.kind) : '—'}</span>
+            <span style={{ textAlign: 'right', fontWeight: 700, color: show ? ds.color : k.faint }}>{show ? fmtDelta(d, r.kind) : '—'}</span>
           </div>
         );
       })}
