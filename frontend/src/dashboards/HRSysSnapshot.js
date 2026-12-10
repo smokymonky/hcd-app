@@ -1,24 +1,46 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { resolveComputedValues, formatValue, parseList } from '../engine/computers';
+import { resolveComputedValues, formatValue, buildMonthOptions } from '../engine/computers';
+import {
+  MONTH_NAMES,
+  getSnapshotTheme,
+  fetchResolvedTrendSeries,
+  Sparkline,
+  TrendChart,
+  MonthlyHeatmap,
+  MoMTable,
+  BarsPanel,
+  panelStyle,
+  seriesDelta,
+  fmtDelta,
+  deltaStyle,
+  fmtNum,
+} from './snapshotTrends';
 
 // =============================================
-// HRSysSnapshot — bespoke HR Systems published view
+// HRSysSnapshot — HR Systems on the SHARED snapshot template (#03)
 // =============================================
-// DASHBOARD BUILDER — HR_SYS-3. Hand-designed snapshot (approved mockup):
-// glassy glowing SVG ring gauges (gold / magenta / purple, white centers),
-// multi-segment donuts, services tiles, by-module grid with whole %, the
-// highlights LIST as cards, and incidents + SLA bar. Fully DATA-DRIVEN
-// (values by HR_SYS field key from resolveComputedValues). Read-only.
-// SECTION CONTENT ONLY — ModulePage's unified header owns the title/badges.
+// Wrapper over ./snapshotTrends (same pattern as TASnapshot). Contract
+// unchanged — ModulePage renders <HRSysSnapshot config={{ ...config, __year,
+// __month, __monthName }} values={snapValues} /> — so ModulePage is UNCHANGED.
+// Resolves published values, fetches resolved monthly trends, and composes the
+// shared panels with HR Systems' own field keys. Page header + period selector
+// come from ModulePage.
 //
-// WHOLE-NUMBER %s: every percentage in THIS component renders via pct()
-// (Math.round, no decimals) — local only; global formatValue is untouched.
+// Dropped per approval: Incidents by Type, Highlight Overview,
+// Back-Office-vs-Employee-Experience. No legacy file, no snapshotTrends change.
 // =============================================
 
-const R = 54;                    // gauge radius
-const C = 2 * Math.PI * R;       // circumference ≈ 339.29
-const DR = 52;                   // donut radius
-const DC = 2 * Math.PI * DR;     // donut circumference ≈ 326.73
+const FONT = "'Inter', -apple-system, BlinkMacSystemFont, sans-serif";
+
+// Services-status tiles (key, label, gold?). Filtered to keys that exist.
+const SERVICE_TILES = [
+  ['completed', 'Completed', true],
+  ['enhanced', 'Enhanced', true],
+  ['digitalized', 'Digitalized', true],
+  ['automated', 'Automated', true],
+  ['uat', 'UAT', false],
+  ['in_progress', 'In Progress', false],
+];
 
 export default function HRSysSnapshot({ config, values }) {
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
@@ -27,6 +49,10 @@ export default function HRSysSnapshot({ config, values }) {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  const [theme] = useState(() => (typeof localStorage !== 'undefined' ? localStorage.getItem('hcd-theme') : null) || 'dark');
+  const light = theme === 'light';
+  const k = useMemo(() => getSnapshotTheme(light), [light]);
 
   const allFields = useMemo(() => {
     const out = [];
@@ -50,13 +76,20 @@ export default function HRSysSnapshot({ config, values }) {
     [allFields, values]
   );
 
-  // ---- readers ----
-  function num(key) {
-    const v = resolved[key];
-    if (v === undefined || v === null || v === '') return null;
-    const n = parseFloat(v);
-    return Number.isFinite(n) ? n : null;
-  }
+  const moduleCode = config.code || config.moduleCode || 'HR_SYS';
+  const year = config.__year;
+  const month = Number(config.__month) || (new Date().getMonth() + 1);
+  const monthName = (buildMonthOptions().find((m) => m.value === String(config.__month)) || {}).label
+    || config.__monthName || MONTH_NAMES[month - 1] || '';
+
+  const [trends, setTrends] = useState({});
+  useEffect(() => {
+    if (!year || allFields.length === 0) return undefined;
+    let cancelled = false;
+    fetchResolvedTrendSeries(moduleCode, allFields, year).then((m) => { if (!cancelled) setTrends(m); });
+    return () => { cancelled = true; };
+  }, [moduleCode, year, allFields]);
+
   function disp(key) {
     const f = fieldByKey[key];
     if (!f) return '—';
@@ -64,288 +97,131 @@ export default function HRSysSnapshot({ config, values }) {
     if (v === undefined || v === null || v === '') return '—';
     return formatValue(f, v);
   }
-  // Whole-number percent string from a raw number (local to this snapshot).
-  function pct(n) {
-    if (n === null || n === undefined || !Number.isFinite(Number(n))) return '—';
-    return `${Math.round(Number(n))}%`;
+  function num(key) {
+    const v = resolved[key];
+    if (v === undefined || v === null || v === '') return null;
+    const n = parseFloat(v);
+    return Number.isFinite(n) ? n : null;
   }
-  function targetOf(key) {
+  function targetVal(key) {
     const f = fieldByKey[key];
-    return (f && f.target && Number.isFinite(Number(f.target.value))) ? Number(f.target.value) : null;
+    const t = f && f.target;
+    const v = t && (t.value !== undefined ? t.value : t.target_value);
+    return Number.isFinite(Number(v)) ? Number(v) : null;
   }
 
-  // ---- gauges ----
-  const uptime = num('uptime_pct');
-  const sla = num('sla_attainment_pct');
-  const automation = num('automation_rate_pct');
+  const at = (s, i) => (s && i >= 0 && Number.isFinite(s[i]) ? s[i] : null);
+  const momPt = (series) => ({ cur: at(series, month - 1), prev: at(series, month - 2) });
+  const withPct = (s) => (s === '—' ? s : (/%\s*$/.test(s) ? s : `${s}%`));
 
-  // ---- donut: new features split ----
-  const backOffice = num('back_office') ?? 0;
-  const employeeExp = num('employee_exp') ?? 0;
-  const nfTotal = backOffice + employeeExp;
+  const hasData = allFields.length > 0 && Object.keys(resolved || {}).length > 0;
 
-  // ---- donut: incidents by type ----
-  const bugs = num('bugs_errors') ?? 0;
-  const access = num('access_issues') ?? 0;
-  const integration = num('integration_issues') ?? 0;
-  const incTotal = bugs + access + integration;
+  const upTv = targetVal('uptime_pct');
+  const slaTv = targetVal('sla_attainment_pct');
 
-  const openIncidents = num('open');
+  // ---- KPI cards ----
+  const kpis = [
+    { label: 'Uptime', value: withPct(disp('uptime_pct')), sub: upTv != null ? `target ${upTv}%` : 'availability', series: trends.uptime_pct, kind: 'pt', dir: 'up', color: k.goldInk },
+    { label: 'SLA Attainment', value: withPct(disp('sla_attainment_pct')), sub: slaTv != null ? `target ${slaTv}%` : 'service levels', series: trends.sla_attainment_pct, kind: 'pt', dir: 'up', color: k.goldInk },
+    { label: 'Automation Rate', value: withPct(disp('automation_rate_pct')), sub: 'processes automated', series: trends.automation_rate_pct, kind: 'pt', dir: 'up', color: k.text },
+    { label: 'System Incidents', value: disp('system_incidents'), sub: disp('avg_resolution') === '—' ? 'incidents this month' : `${disp('avg_resolution')} avg resolution`, series: trends.system_incidents, kind: 'count', dir: 'down', color: k.text },
+  ];
 
-  // ---- by module: count + whole % of section total, sorted desc ----
-  const modFields = allFields
+  // ---- System health bars ----
+  const resolvedN = num('resolved');
+  const incN = num('system_incidents');
+  const openN = num('open');
+  const resRate = (resolvedN != null && incN) ? (resolvedN / incN * 100) : 0;
+  const healthRows = [
+    { label: 'Uptime', value: withPct(disp('uptime_pct')), width: num('uptime_pct') || 0, target: upTv },
+    { label: 'SLA attainment', value: withPct(disp('sla_attainment_pct')), width: num('sla_attainment_pct') || 0, target: slaTv },
+    { label: 'Automation rate', value: withPct(disp('automation_rate_pct')), width: num('automation_rate_pct') || 0 },
+    { label: 'Incidents resolved', value: incN ? `${Math.round(resRate)}%` : disp('resolved'), width: resRate, note: (resolvedN != null && incN != null) ? `${fmtNum(resolvedN)} of ${fmtNum(incN)}${openN != null ? ` · ${fmtNum(openN)} open` : ''}` : undefined },
+  ];
+
+  // ---- New features by module (dynamic rows from the by_module section) ----
+  const modRows = allFields
     .filter((f) => f.section === 'by_module' && f.source !== 'computed')
     .slice()
-    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
-  const modTotal = modFields.reduce((s, f) => s + (num(f.key) ?? 0), 0);
-  const modRows = modFields
-    .map((f) => ({ key: f.key, label: f.label, n: num(f.key) }))
-    .sort((a, b) => (b.n ?? -1) - (a.n ?? -1));
+    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+    .map((f) => ({ key: f.key, label: f.label }));
 
-  // ---- highlights (list field) ----
-  const highlights = parseList(resolved.highlights);
+  // ---- MoM rows ----
+  const momRows = [
+    { label: 'System incidents', ...momPt(trends.system_incidents), kind: 'count', dir: 'down' },
+    { label: 'Avg. resolution', ...momPt(trends.avg_resolution), kind: 'count', dir: 'down' },
+    { label: 'New features', ...momPt(trends.new_features), kind: 'count', dir: 'neutral' },
+    { label: 'SLA attainment', ...momPt(trends.sla_attainment_pct), kind: 'pt', dir: 'up', suffix: '%' },
+    { label: 'Automation rate', ...momPt(trends.automation_rate_pct), kind: 'pt', dir: 'up', suffix: '%' },
+    { label: 'Open incidents', ...momPt(trends.open), kind: 'count', dir: 'down' },
+  ];
 
-  // ---- services tiles (mockup order) ----
-  const serviceTiles = [
-    ['completed', 'Completed', true], ['enhanced', 'Enhanced', true], ['digitalized', 'Digitalized', true],
-    ['automated', 'Automated', true], ['uat', 'UAT', false], ['in_progress', 'In Progress', false],
-  ].filter(([k]) => fieldByKey[k]);
+  // ---- Tiles ----
+  const tiles = SERVICE_TILES
+    .filter(([key]) => fieldByKey[key])
+    .map(([key, label, gold]) => ({ label, value: disp(key), color: gold ? k.goldInk : k.text }));
 
   return (
-    <div style={S.wrap}>
-      {/* gradient + glow defs (once) */}
-      <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true"><defs>
-        <linearGradient id="hsGold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#FDE68A" /><stop offset="1" stopColor="#F3C036" /></linearGradient>
-        <linearGradient id="hsPink" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#f9a8d4" /><stop offset="1" stopColor="#ec4899" /></linearGradient>
-        <linearGradient id="hsPurple" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#c084fc" /><stop offset="1" stopColor="#a855f7" /></linearGradient>
-      </defs></svg>
-
-      {/* 1. System Health */}
-      <div style={S.card}>
-        <div style={S.cardAccent} />
-        <div style={S.healthHead}>
-          <h2 style={S.h2}>System Health</h2>
-          {openIncidents === 0 && (
-            <span style={S.statusLight}><span style={S.statusDot} /> All systems operational</span>
-          )}
+    <div style={{ maxWidth: 1140, margin: '0 auto', padding: '4px 0 40px', fontFamily: FONT, color: k.text }}>
+      {!hasData ? (
+        <div style={panelStyle(k, { padding: '48px 24px', alignItems: 'center' })}>
+          <div style={{ fontSize: 14, color: k.muted }}>No data to display for this period.</div>
         </div>
-        <div style={{ ...S.gauges, ...(isMobile ? S.gaugesMobile : {}) }}>
-          <Gauge value={uptime} grad="hsGold" glow="rgba(243,192,54,.85)" label="Uptime" sub={targetOf('uptime_pct') != null ? `target ${targetOf('uptime_pct')}%` : 'rate'} pct={pct} />
-          <Gauge value={sla} grad="hsPink" glow="rgba(236,72,153,.85)" label="SLA Attainment" sub={targetOf('sla_attainment_pct') != null ? `target ${targetOf('sla_attainment_pct')}%` : 'rate'} pct={pct} />
-          <Gauge value={automation} grad="hsPurple" glow="rgba(168,85,247,.85)" label="Automation" sub="rate" pct={pct} />
-          <div style={S.scol}>
-            <div style={S.scard}><div style={S.scardN}>{disp('new_features')}</div><div style={S.scardL}>New Features · {disp('avg_to_production')}d</div></div>
-            <div style={S.scard}><div style={S.scardN}>{disp('system_incidents')}</div><div style={S.scardL}>Incidents · {disp('avg_resolution')}d avg</div></div>
+      ) : (
+        <>
+          {/* KPI cards */}
+          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr 1fr' : 'repeat(4, minmax(0, 1fr))', gap: isMobile ? 10 : 14, marginBottom: 16 }}>
+            {kpis.map((c) => {
+              const d = seriesDelta(c.series);
+              const deltaStr = d == null ? null : fmtDelta(d, c.kind);
+              const ds = d == null ? null : deltaStyle(k, d, c.dir);
+              return (
+                <div key={c.label} style={panelStyle(k, { padding: isMobile ? 14 : '18px 20px', gap: 10 })}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <div style={{ fontSize: isMobile ? 9.5 : 10.5, fontWeight: 700, letterSpacing: '1.3px', textTransform: 'uppercase', color: k.muted }}>{c.label}</div>
+                    {deltaStr && ds && (
+                      <div style={{ padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap', background: ds.bg, color: ds.color }}>{deltaStr}</div>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+                      <div style={{ fontSize: isMobile ? 24 : 32, fontWeight: 800, letterSpacing: '-1px', lineHeight: 1, color: c.color, fontVariantNumeric: 'tabular-nums' }}>{c.value}</div>
+                      <div style={{ fontSize: 11.5, color: k.muted }}>{c.sub}</div>
+                    </div>
+                    {!isMobile && <Sparkline series={c.series} />}
+                  </div>
+                  {isMobile && <Sparkline series={c.series} stretch />}
+                </div>
+              );
+            })}
           </div>
-        </div>
-      </div>
 
-      {/* 2. Donuts */}
-      <div style={{ ...S.row2, ...(isMobile ? S.row2Mobile : {}) }}>
-        <div style={S.card}>
-          <div style={S.cardAccent} /><h2 style={S.h2}>New Features — Back Office vs Employee Exp</h2>
-          <div style={S.donutRow}>
-            <Donut total={nfTotal} centerLabel="TOTAL" segments={[
-              { value: backOffice, grad: 'hsGold', glow: 'rgba(243,192,54,.85)' },
-              { value: employeeExp, grad: 'hsPurple', glow: 'rgba(168,85,247,.85)' },
-            ]} />
-            <div style={S.dLabels}>
-              <div style={S.dk}><span style={{ ...S.dkDot, background: '#F3C036' }} /> Back Office <b style={S.dkB}>{disp('back_office')}</b></div>
-              <div style={S.dk}><span style={{ ...S.dkDot, background: '#a855f7' }} /> Employee Exp <b style={S.dkB}>{disp('employee_exp')}</b></div>
+          <TrendChart
+            k={k} isMobile={isMobile} title="System incidents per month" year={year}
+            series={trends.system_incidents} currentMonth={month}
+            currentValue={num('system_incidents')} format={fmtNum}
+          />
+
+          <BarsPanel k={k} isMobile={isMobile} title="System health" sub="| = target" rows={healthRows} />
+
+          <MonthlyHeatmap k={k} isMobile={isMobile} title="New features by module" rows={modRows} trends={trends} format={fmtNum} />
+
+          <MoMTable k={k} isMobile={isMobile} title="Month over month" month={month} hasPrev rows={momRows} format={fmtNum} />
+
+          {/* Tiles */}
+          <div style={panelStyle(k, { padding: isMobile ? 16 : '22px 24px', gap: 14, marginBottom: 16 })}>
+            <div style={{ fontSize: 15, fontWeight: 700, color: k.text }}>Services status</div>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(3, minmax(0,1fr))' : 'repeat(6, minmax(0,1fr))', gap: isMobile ? 8 : 10 }}>
+              {tiles.map((t) => (
+                <div key={t.label} style={{ padding: isMobile ? '12px 6px' : 14, borderRadius: 12, background: k.inset, border: `1px solid ${k.border}`, display: 'flex', flexDirection: 'column', gap: 3, textAlign: 'center' }}>
+                  <div style={{ fontSize: isMobile ? 20 : 24, fontWeight: 800, color: t.color, fontVariantNumeric: 'tabular-nums' }}>{t.value}</div>
+                  <div style={{ fontSize: isMobile ? 9.5 : 10.5, fontWeight: 600, letterSpacing: '0.4px', textTransform: 'uppercase', color: k.muted }}>{t.label}</div>
+                </div>
+              ))}
             </div>
           </div>
-        </div>
-        <div style={S.card}>
-          <div style={S.cardAccent} /><h2 style={S.h2}>Incidents by Type</h2>
-          <div style={S.donutRow}>
-            <Donut total={incTotal} centerLabel="RESOLVED" segments={[
-              { value: bugs, grad: 'hsGold', glow: 'rgba(243,192,54,.85)' },
-              { value: access, grad: 'hsPink', glow: 'rgba(236,72,153,.85)' },
-              { value: integration, grad: 'hsPurple', glow: 'rgba(168,85,247,.85)' },
-            ]} />
-            <div style={S.dLabels}>
-              <div style={S.dk}><span style={{ ...S.dkDot, background: '#F3C036' }} /> Bugs/Errors <b style={S.dkB}>{disp('bugs_errors')}</b></div>
-              <div style={S.dk}><span style={{ ...S.dkDot, background: '#ec4899' }} /> Access <b style={S.dkB}>{disp('access_issues')}</b></div>
-              <div style={S.dk}><span style={{ ...S.dkDot, background: '#a855f7' }} /> Integration <b style={S.dkB}>{disp('integration_issues')}</b></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Services Status */}
-      <div style={S.card}>
-        <div style={S.cardAccent} /><h2 style={S.h2}>Services Status</h2>
-        <div style={{ ...S.stats, gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)' }}>
-          {serviceTiles.map(([k, label, gold]) => (
-            <div key={k} style={S.st}>
-              <div style={{ ...S.stN, ...(gold ? { color: '#F3C036' } : {}) }}>{disp(k)}</div>
-              <div style={S.stL}>{label}</div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* 4. By Module */}
-      <div style={S.card}>
-        <div style={S.cardAccent} /><h2 style={S.h2}>New Features by Module</h2>
-        <div style={{ ...S.mods, ...(isMobile ? S.modsMobile : {}) }}>
-          {modRows.map((m) => (
-            <div key={m.key} style={S.mod}>
-              <div style={S.modName}>{m.label}</div>
-              <div style={S.modVal}>
-                {disp(m.key)}<span style={S.modPct}>{modTotal > 0 && m.n !== null ? `${Math.round((m.n / modTotal) * 100)}%` : '0%'}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* 5. Highlights (list) */}
-      <div style={S.card}>
-        <div style={S.cardAccent} /><h2 style={S.h2}>Highlight Overview</h2>
-        {highlights.length === 0 ? (
-          <div style={S.empty}>No highlights yet.</div>
-        ) : (
-          <div style={{ ...S.hl, ...(isMobile ? S.hlMobile : {}) }}>
-            {highlights.map((it, i) => (
-              <div key={i} style={S.hli}>
-                <div style={S.hliT}>{it.title || '—'}</div>
-                {it.description && <div style={S.hliD}>{it.description}</div>}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* 6. System Incidents + SLA bar */}
-      <div style={S.card}>
-        <div style={S.cardAccent} /><h2 style={S.h2}>System Incidents</h2>
-        <div style={{ ...S.stats, gridTemplateColumns: 'repeat(3, 1fr)' }}>
-          <div style={S.st}><div style={{ ...S.stN, color: '#F3C036' }}>{disp('resolved')}</div><div style={S.stL}>Resolved</div></div>
-          <div style={S.st}><div style={S.stN}>{disp('open')}</div><div style={S.stL}>Open</div></div>
-          <div style={S.st}><div style={{ ...S.stN, color: '#F3C036' }}>{disp('avg_resolution')}d</div><div style={S.stL}>Avg Resolution</div></div>
-        </div>
-        <div style={{ marginTop: 14 }}>
-          <div style={S.slaRow}>
-            <span>SLA Attainment{targetOf('sla_attainment_pct') != null ? ` · target ${targetOf('sla_attainment_pct')}%` : ''}</span>
-            <b style={S.slaVal}>{pct(sla)}</b>
-          </div>
-          <div style={S.uline}><div style={{ ...S.ulineF, width: `${sla === null ? 0 : Math.max(0, Math.min(100, Math.round(sla)))}%` }} /></div>
-        </div>
-      </div>
+        </>
+      )}
     </div>
   );
 }
-
-// ---- Gauge: single glassy ring ----
-function Gauge({ value, grad, glow, label, sub, pct }) {
-  const v = (value === null || value === undefined || !Number.isFinite(Number(value))) ? 0 : Math.max(0, Math.min(100, Number(value)));
-  const offset = C * (1 - v / 100);
-  return (
-    <div style={S.gauge}>
-      <svg width="130" height="130" viewBox="0 0 130 130">
-        <circle cx="65" cy="65" r={R} fill="none" strokeWidth="11" style={S.track} />
-        <circle
-          cx="65" cy="65" r={R} fill="none" stroke={`url(#${grad})`} strokeWidth="11" strokeLinecap="round"
-          strokeDasharray={C} strokeDashoffset={offset} transform="rotate(-90 65 65)"
-          style={{ filter: `drop-shadow(0 0 5px ${glow})` }}
-        />
-      </svg>
-      <div style={S.gaugeCtr}><span style={S.gaugeV}>{pct(value)}</span></div>
-      <div style={S.gaugeL}>{label}</div>
-      <div style={S.gaugeT}>{sub}</div>
-    </div>
-  );
-}
-
-// ---- Donut: multi-segment ring ----
-function Donut({ total, centerLabel, segments }) {
-  const sum = segments.reduce((s, seg) => s + (seg.value || 0), 0);
-  let acc = 0;
-  return (
-    <div style={{ position: 'relative', width: 130, height: 130 }}>
-      <svg width="130" height="130" viewBox="0 0 130 130">
-        <circle cx="65" cy="65" r={DR} fill="none" strokeWidth="16" style={S.track} />
-        {segments.map((seg, i) => {
-          const frac = sum > 0 ? (seg.value || 0) / sum : 0;
-          const len = frac * DC;
-          const dashoffset = -acc;
-          acc += len;
-          return (
-            <circle
-              key={i} cx="65" cy="65" r={DR} fill="none" stroke={`url(#${seg.grad})`} strokeWidth="16"
-              strokeDasharray={`${len} ${DC - len}`} strokeDashoffset={dashoffset} transform="rotate(-90 65 65)"
-              style={{ filter: `drop-shadow(0 0 5px ${seg.glow})` }}
-            />
-          );
-        })}
-      </svg>
-      <div style={S.dCtr}>
-        <div style={S.dCtrN}>{Number.isFinite(total) ? total.toLocaleString('en-US') : '—'}</div>
-        <div style={S.dCtrL}>{centerLabel}</div>
-      </div>
-    </div>
-  );
-}
-
-const ACCENT = 'linear-gradient(90deg, #F3C036, #ec4899, #a855f7)';
-const S = {
-  wrap: { maxWidth: 1100, margin: '0 auto', padding: '4px 0 40px', fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif", color: '#fff' },
-
-  card: { background: 'rgba(255,255,255,0.035)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 16, padding: '22px 24px', marginBottom: 16, position: 'relative', overflow: 'hidden', boxShadow: '0 6px 24px rgba(0,0,0,0.2)' },
-  cardAccent: { position: 'absolute', top: 0, left: 0, right: 0, height: 3, background: ACCENT },
-  h2: { fontSize: 11, fontWeight: 700, letterSpacing: '1.3px', color: 'rgba(255,255,255,0.55)', textTransform: 'uppercase', marginBottom: 16 },
-  empty: { fontSize: 13, color: 'rgba(255,255,255,0.4)', fontStyle: 'italic' },
-
-  healthHead: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18, gap: 12, flexWrap: 'wrap' },
-  statusLight: { display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 11, fontWeight: 600, padding: '5px 12px', borderRadius: 20, background: 'rgba(243,192,54,0.12)', border: '1px solid rgba(243,192,54,0.4)', color: '#F3C036' },
-  statusDot: { width: 8, height: 8, borderRadius: '50%', background: '#F3C036', boxShadow: '0 0 10px #F3C036' },
-
-  gauges: { display: 'flex', gap: 20, flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' },
-  gaugesMobile: { justifyContent: 'center' },
-  gauge: { textAlign: 'center', position: 'relative' },
-  gaugeCtr: { position: 'absolute', top: 50, left: 0, right: 0, display: 'flex', flexDirection: 'column', alignItems: 'center' },
-  gaugeV: { fontSize: 26, fontWeight: 800, letterSpacing: '-0.5px', color: '#fff' },
-  gaugeL: { fontSize: 12, color: 'rgba(255,255,255,0.82)', fontWeight: 600, marginTop: 6 },
-  gaugeT: { fontSize: 10, color: 'rgba(255,255,255,0.45)', marginTop: 2 },
-  track: { stroke: 'rgba(255,255,255,0.07)' },
-
-  scol: { display: 'flex', flexDirection: 'column', gap: 12, minWidth: 150 },
-  scard: { background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 14, padding: '14px 18px', textAlign: 'center' },
-  scardN: { fontSize: 28, fontWeight: 800, letterSpacing: '-1px', color: '#F3C036', fontVariantNumeric: 'tabular-nums' },
-  scardL: { fontSize: 10, color: 'rgba(255,255,255,0.55)', textTransform: 'uppercase', letterSpacing: '0.5px', marginTop: 3 },
-
-  row2: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 0 },
-  row2Mobile: { gridTemplateColumns: '1fr' },
-  donutRow: { display: 'flex', gap: 22, alignItems: 'center', flexWrap: 'wrap' },
-  dLabels: { display: 'flex', flexDirection: 'column', gap: 10 },
-  dk: { display: 'flex', alignItems: 'center', gap: 9, fontSize: 13, color: 'rgba(255,255,255,0.82)', minWidth: 150 },
-  dkDot: { width: 11, height: 11, borderRadius: 3, flexShrink: 0 },
-  dkB: { marginLeft: 'auto', fontSize: 14, fontWeight: 800, color: '#fff' },
-  dCtr: { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' },
-  dCtrN: { fontSize: 24, fontWeight: 800, color: '#fff', fontVariantNumeric: 'tabular-nums' },
-  dCtrL: { fontSize: 9, color: 'rgba(255,255,255,0.5)', letterSpacing: '1px' },
-
-  stats: { display: 'grid', gap: 12 },
-  st: { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 11, padding: '12px 14px', textAlign: 'center' },
-  stN: { fontSize: 22, fontWeight: 800, color: '#fff', fontVariantNumeric: 'tabular-nums' },
-  stL: { fontSize: 10, color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: '0.4px', marginTop: 3 },
-
-  mods: { display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 9 },
-  modsMobile: { gridTemplateColumns: 'repeat(2, 1fr)' },
-  mod: { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 9, padding: '10px 11px' },
-  modName: { fontSize: 11, color: 'rgba(255,255,255,0.65)', marginBottom: 4 },
-  modVal: { fontSize: 17, fontWeight: 800, color: '#fff', fontVariantNumeric: 'tabular-nums' },
-  modPct: { fontSize: 11, color: '#F3C036', fontWeight: 700, marginLeft: 4 },
-
-  hl: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 },
-  hlMobile: { gridTemplateColumns: '1fr' },
-  hli: { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderLeft: '3px solid #F3C036', borderRadius: 9, padding: '12px 15px' },
-  hliT: { fontSize: 14, fontWeight: 700, color: '#fff' },
-  hliD: { fontSize: 12, color: 'rgba(255,255,255,0.6)', marginTop: 3, lineHeight: 1.5 },
-
-  slaRow: { display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'rgba(255,255,255,0.7)', marginBottom: 2 },
-  slaVal: { color: '#F3C036', fontWeight: 800 },
-  uline: { height: 6, background: 'rgba(255,255,255,0.07)', borderRadius: 3, overflow: 'hidden', marginTop: 2 },
-  ulineF: { height: '100%', background: 'linear-gradient(90deg, #F3C036, #ec4899)' },
-};
