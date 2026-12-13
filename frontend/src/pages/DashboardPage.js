@@ -240,6 +240,37 @@ const DashboardPage = ({ user, onLogout }) => {
   const TL_QUARTERS = [['all','Year'],['Q1','Q1'],['Q2','Q2'],['Q3','Q3'],['Q4','Q4']];
   const M_LEGEND = [['Due','M','#F3C036','#371e54'],['Completed','✓','#22c55e','#fff'],['Delayed','!','#ef4444','#fff'],['Completed early','★','#8b5cf6','#fff']];
 
+  // #04 (17a reskin) presentation maps — colored owner pills, status circles,
+  // and month-cell squares. Read-only; derive from existing owner/status/
+  // month_status. Dark-first.
+  const SC17 = { Scheduled:'#3b82f6', Progressing:'#f59e0b', Completed:'#22c55e', Delayed:'#ef4444', 'On Hold':'#6b7280', Canceled:'#f97316', 'Completed Early':'#8b5cf6' };
+  const SI17 = {
+    Scheduled:'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z',
+    Progressing:'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z',
+    Completed:'M5 13l4 4L19 7',
+    Delayed:'M12 8v4m0 4h.01',
+    'On Hold':'M10 9v6m4-6v6',
+    Canceled:'M6 18L18 6M6 6l12 12',
+    'Completed Early':'M11.05 2.93c.3-.92 1.6-.92 1.9 0l1.52 4.67h4.91c.97 0 1.37 1.24.59 1.81l-3.97 2.89 1.52 4.67c.3.92-.76 1.69-1.54 1.12L12 15.2l-3.97 2.89c-.78.57-1.84-.2-1.54-1.12l1.52-4.67-3.97-2.89c-.78-.57-.38-1.81.59-1.81h4.91l1.51-4.67z',
+  };
+  const FN_COLOR = { OP:'#22c55e','D&C':'#3b82f6','T&A':'#f59e0b',OD:'#a855f7','Com&Bn':'#ef4444',SBM:'#06b6d4',ALL:'#94a3b8' };
+  const hexA17 = (h,a) => { const n = parseInt(h.slice(1),16); return 'rgba('+(n>>16)+','+((n>>8)&255)+','+(n&255)+','+a+')'; };
+  const ownerPill17 = (owner) => { const code = (owner||'').split('/')[0].trim(); const c = FN_COLOR[code] || '#94a3b8'; return { background: hexA17(c,0.2), color: c }; };
+  const statusDot17 = (status) => { const c = SC17[status] || '#94a3b8'; return { background: hexA17(c,0.2), color: c }; };
+  // Month-cell square content for a (item, month): null when not due.
+  // Delegates the "is this month shown?" + status decision to the original
+  // getMonthDisplay (unchanged source of truth), then dresses it as a 17a
+  // square. Month visibility stays byte-identical to the current plan.
+  const cell17 = (item, m) => {
+    const d = getMonthDisplay(item, m);
+    if (!d) return null;
+    const s = (item.monthStatus && item.monthStatus[m]) || '';
+    if (s === 'Completed' || (!s && item.status === 'Completed')) return { bg:'#22c55e', c:'#fff', t:'✓' };
+    if (s === 'Delayed') return { bg:'#ef4444', c:'#fff', t:'!' };
+    if (s === 'Completed Early' || (!s && item.status === 'Completed Early')) return { bg:'#8b5cf6', c:'#fff', t:'★' };
+    return { bg:'#F3C036', c:'#371e54', t: d.letter || m.charAt(0) };
+  };
+
   // Mobile: format due dates with status icons
   const getMobileDue = (item) => {
     if (!item.dueDates || item.dueDates.length === 0) return <span style={{color:'var(--text-light)',fontSize:11}}>TBD</span>;
@@ -403,15 +434,17 @@ const DashboardPage = ({ user, onLogout }) => {
       </div>
 
       {/* ===== SUMMARY CARDS ===== */}
+      {/* #04 (17a): desktop keeps all 6; mobile shows 4 (Total, In Progress,
+          Completed, Delayed) per the 17a mobile layout. Same onClick/filter. */}
       <div className="summary-cards">
-        {[
+        {(() => { const _cards = [
           { key:'total', cls:'card-total', val:total, label:'Total Activities', icon:<path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/> },
           { key:'Completed', cls:'card-completed', val:completed, label:'Completed', icon:<path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/> },
           { key:'Progressing', cls:'card-progress', val:progress, label:'In Progress', icon:<path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z"/> },
           { key:'Delayed', cls:'card-delayed', val:delayed, label:'Delayed', icon:<path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/> },
           { key:'upcoming', cls:'card-upcoming', val:upcoming, label:'Upcoming (30 days)', icon:<path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/> },
           { key:'On Hold', cls:'card-onhold', val:onhold, label:'On Hold', icon:<path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"/> },
-        ].map(c => (
+        ]; return isMobile ? [_cards[0], _cards[2], _cards[1], _cards[3]] : _cards; })().map(c => (
           <div key={c.key} className={`summary-card ${c.cls} ${activeCard===c.key?'active':''}`} onClick={()=>filterByCard(c.key)}>
             <div className="card-icon"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">{c.icon}</svg></div>
             <div className="card-value">{c.val}</div>
@@ -452,12 +485,13 @@ const DashboardPage = ({ user, onLogout }) => {
           {/* TIMELINE VIEW */}
           <div className={`view-panel ${currentView==='timeline'?'active':''}`}>
             <div className="timeline-container">
-              {/* #04 (17b) Timeline toolbar — quarter lens + function chips +
-                  month legend. View-layer only; quarter chips drive the
-                  client-side column lens, function chips drive the EXISTING
-                  function filter. Desktop only — mobile keeps its toolbar. */}
+              {/* #04 (17a reskin) Timeline toolbar — quarter lens + function
+                  chips + month legend, dressed in 17a glass (no 17b box).
+                  View-layer only; quarter chips drive the client-side column
+                  lens, function chips drive the EXISTING function filter.
+                  Desktop only — mobile keeps its toolbar. */}
               {!isMobile && (
-                <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',padding:'10px 12px',marginBottom:12,borderRadius:16,background:'rgba(255,255,255,0.04)',border:'1px solid rgba(255,255,255,0.1)'}}>
+                <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',padding:'12px 14px',marginBottom:14,borderRadius:16,background:'rgba(255,255,255,0.06)',border:'1px solid rgba(255,255,255,0.14)'}}>
                   <div style={{display:'inline-flex',padding:3,gap:2,borderRadius:999,background:'rgba(255,255,255,0.05)',border:'1px solid rgba(255,255,255,0.12)'}}>
                     {TL_QUARTERS.map(([val,label]) => {
                       const on = tlQuarter === val;
@@ -545,12 +579,12 @@ const DashboardPage = ({ user, onLogout }) => {
                   );
                 }
 
-                {/* DESKTOP: #04 (17b) collapsible glass card + quarter lens +
-                    progress + current-month highlight. Rows/cells reuse the
-                    existing markup (owner-badge, status-icon, month markers)
-                    and getMonthDisplay — only the chrome + visible columns are
-                    new. tlQuarter defaults to 'all' → all 12 months, every
-                    activity, so the 2026 plan is byte-identical by default. */}
+                {/* DESKTOP: #04 (17a reskin) — plum category header pill
+                    (collapsible, with the 17b progress extra) + a 17a-styled
+                    table (colored owner pills, status circles, month squares),
+                    quarter lens + current-month highlight. No 17b card wrapper.
+                    tlQuarter defaults to 'all' → all 12 months + every activity,
+                    so the 2026 plan is byte-identical by default. */}
                 const vis = tlQuarter === 'all'
                   ? items
                   : items.filter(i => i.dueDates.some(d => tlMonths.includes(d)));
@@ -558,46 +592,60 @@ const DashboardPage = ({ user, onLogout }) => {
                 const doneN = vis.filter(i => i.status === 'Completed' || i.status === 'Completed Early').length;
                 const pct = vis.length ? Math.round((doneN / vis.length) * 100) : 0;
                 const catOpen = !collapsedCats[cat];
+                const thBase = { padding:'0 8px', height:38, fontSize:11, fontWeight:700, letterSpacing:'0.04em', textTransform:'uppercase', color:'var(--text-light,rgba(255,255,255,0.6))', background:'rgba(255,255,255,0.05)', borderBottom:'2px solid rgba(255,255,255,0.1)' };
+                const tdBase = { height:42, fontSize:13, borderBottom:'1px solid rgba(255,255,255,0.06)', padding:'0 8px' };
                 return (
-                  <div key={cat} className="category-section" style={{marginBottom:14,borderRadius:16,overflow:'hidden',background:'rgba(255,255,255,0.04)',border:'1px solid rgba(255,255,255,0.1)'}}>
+                  <div key={cat} className="category-section" style={{marginBottom:16,display:'flex',flexDirection:'column',gap:10}}>
+                    {/* 17a category header pill (clickable → collapse) */}
                     <div onClick={() => setCollapsedCats(prev => ({...prev, [cat]: !prev[cat]}))}
-                      style={{display:'flex',alignItems:'center',gap:12,padding:'12px 18px',cursor:'pointer',borderBottom:catOpen?'1px solid rgba(255,255,255,0.08)':'none'}}>
-                      <span style={{fontSize:11,color:'var(--text-light)',transition:'transform 0.3s',transform:catOpen?'rotate(0)':'rotate(-90deg)'}}>▼</span>
-                      <h3 style={{margin:0,fontSize:15,fontWeight:700}}>{cat}</h3>
-                      <span className="category-count">{vis.length} items</span>
-                      <div style={{marginLeft:'auto',display:'flex',alignItems:'center',gap:10,fontSize:11.5,color:'var(--text-light)'}}>
+                      style={{display:'flex',alignItems:'center',gap:12,padding:'14px 20px',borderRadius:14,cursor:'pointer',background:'#1a1028',border:'1px solid rgba(255,255,255,0.10)',boxShadow:'inset 0 1px 0 rgba(255,255,255,0.12)',color:'#fff'}}>
+                      <span style={{fontSize:11,color:'rgba(255,255,255,0.5)',transition:'transform 0.3s',transform:catOpen?'rotate(0)':'rotate(-90deg)'}}>▼</span>
+                      <span style={{fontSize:15,fontWeight:600}}>{cat}</span>
+                      <span style={{padding:'2px 10px',borderRadius:20,background:'rgba(255,255,255,0.12)',border:'1px solid rgba(255,255,255,0.10)',fontSize:12,fontWeight:600}}>{vis.length} items</span>
+                      <div style={{marginLeft:'auto',display:'flex',alignItems:'center',gap:10,fontSize:11.5,color:'rgba(255,255,255,0.7)'}}>
                         <span>{doneN} done</span>
-                        <div style={{width:120,height:6,borderRadius:3,background:'rgba(255,255,255,0.1)',overflow:'hidden'}}>
+                        <div style={{width:120,height:6,borderRadius:3,background:'rgba(255,255,255,0.15)',overflow:'hidden'}}>
                           <div style={{height:'100%',width:`${pct}%`,background:'#22c55e'}} />
                         </div>
                       </div>
                     </div>
                     {catOpen && (
-                    <table className="timeline-table">
+                    <div style={{borderRadius:12,overflowX:'auto',border:'1px solid rgba(255,255,255,0.1)',background:'var(--card-bg,rgba(255,255,255,0.03))'}}>
+                    <table style={{width:'100%',borderCollapse:'collapse',minWidth:760}}>
                       <thead><tr>
-                        <th style={{width:30}}>#</th><th>Activity</th>
-                        <th style={{width:60}}>Owner</th>
-                        <th style={{width:60}}>Status</th>
-                        {tlMonths.map(m=><th key={m} className="month-col" style={m===curMonth?{background:'rgba(243,192,54,0.14)',color:'#F3C036'}:{}}>{m}</th>)}
+                        <th style={{...thBase, width:40, textAlign:'left'}}>#</th>
+                        <th style={{...thBase, textAlign:'left'}}>Activity</th>
+                        <th style={{...thBase, width:110, textAlign:'center'}}>Owner</th>
+                        <th style={{...thBase, width:64, textAlign:'center'}}>Status</th>
+                        {tlMonths.map(m=><th key={m} style={{...thBase, width:46, textAlign:'center', ...(m===curMonth?{background:'rgba(243,192,54,0.14)',color:'#F3C036'}:{})}}>{m}</th>)}
                       </tr></thead>
                       <tbody>
                         {vis.map((item, idx) => (
                           <tr key={item.id}>
-                            <td>{idx+1}</td>
-                            <td className="activity-name">{item.activity}</td>
-                            <td className="owner-cell"><span className={`owner-badge owner-${ownerClassMap[item.owner]||'all'}`}>{item.owner}</span></td>
-                            <td className="status-cell"><span className={`status-icon status-${item.status.toLowerCase().replace(/\s+/g,'')}`} title={item.status}>{statusIcons[item.status]}</span></td>
+                            <td style={{...tdBase, color:'var(--text-light,rgba(255,255,255,0.45))'}}>{idx+1}</td>
+                            <td style={{...tdBase, fontWeight:600, color:'var(--text,#fff)'}}>{item.activity}</td>
+                            <td style={{...tdBase, textAlign:'center'}}>
+                              <span style={{display:'inline-block',padding:'4px 10px',borderRadius:20,fontSize:11,fontWeight:700,textTransform:'uppercase',whiteSpace:'nowrap',...ownerPill17(item.owner)}}>{item.owner}</span>
+                            </td>
+                            <td style={{...tdBase, textAlign:'center'}}>
+                              <span title={item.status} style={{display:'inline-flex',width:28,height:28,borderRadius:'50%',alignItems:'center',justifyContent:'center',...statusDot17(item.status)}}>
+                                <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.4"><path strokeLinecap="round" strokeLinejoin="round" d={SI17[item.status]||''}/></svg>
+                              </span>
+                            </td>
                             {tlMonths.map(m => {
-                              const d = getMonthDisplay(item, m);
+                              const c = cell17(item, m);
                               const hl = m===curMonth ? {background:'rgba(243,192,54,0.06)'} : {};
-                              if (!d) return <td key={m} className="month-cell" style={hl}></td>;
-                              if (d.isIcon) return <td key={m} className="month-cell" style={hl}><span className="month-status-icon">{d.icon}</span></td>;
-                              return <td key={m} className="month-cell" style={hl}><span className="month-marker scheduled">{d.letter}</span></td>;
+                              return (
+                                <td key={m} style={{...tdBase, textAlign:'center', ...hl}}>
+                                  {c ? <span style={{display:'inline-flex',width:24,height:24,borderRadius:6,alignItems:'center',justifyContent:'center',fontSize:10.5,fontWeight:800,background:c.bg,color:c.c}}>{c.t}</span> : null}
+                                </td>
+                              );
                             })}
                           </tr>
                         ))}
                       </tbody>
                     </table>
+                    </div>
                     )}
                   </div>
                 );
