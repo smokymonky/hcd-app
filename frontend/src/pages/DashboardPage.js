@@ -87,6 +87,11 @@ const DashboardPage = ({ user, onLogout }) => {
   const [apiError, setApiError] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [collapsedCats, setCollapsedCats] = useState({});
+  // #04 (17b) VIEW-LAYER ONLY: Timeline quarter lens (Year/Q1–Q4). Default
+  // 'all' → 12 columns + every activity renders (byte-identical to today). It
+  // never touches data/API/CRUD/PDF — only which month columns the Timeline
+  // shows and which activities it lists, all client-side and reversible.
+  const [tlQuarter, setTlQuarter] = useState('all');
   // Phase 2.5: multi-year. The selected year is REMEMBERED within a browser
   // session (sessionStorage) so Dashboard→Admin→Dashboard keeps your year. A
   // brand-new session has no stored value → first paint is 2026, byte-identical
@@ -224,6 +229,16 @@ const DashboardPage = ({ user, onLogout }) => {
   const canExportPDF = user && ['admin','Admin','hr_director','HR Director','esmd','ceo'].includes(user.role);
   // Phase 2.5 RESTRUCTURE: year ADD / HIDE / UNHIDE / DELETE live in the Admin
   // panel now. The dashboard only switches + exports the visible years.
+
+  // #04 (17b) view-layer helpers (read-only, presentation).
+  const curMonth = months[new Date().getMonth()];                     // current-month highlight
+  const tlMonths = tlQuarter === 'all' ? months : (quarters[tlQuarter] || months);
+  const tlShown = (tlQuarter === 'all')
+    ? filteredData.length
+    : filteredData.filter(i => i.dueDates.some(d => tlMonths.includes(d))).length;
+  const FN_CHIPS = [['OP','#22c55e'],['D&C','#3b82f6'],['T&A','#f59e0b'],['OD','#a855f7'],['Com&Bn','#ef4444'],['SBM','#06b6d4'],['ALL','#94a3b8']];
+  const TL_QUARTERS = [['all','Year'],['Q1','Q1'],['Q2','Q2'],['Q3','Q3'],['Q4','Q4']];
+  const M_LEGEND = [['Due','M','#F3C036','#371e54'],['Completed','✓','#22c55e','#fff'],['Delayed','!','#ef4444','#fff'],['Completed early','★','#8b5cf6','#fff']];
 
   // Mobile: format due dates with status icons
   const getMobileDue = (item) => {
@@ -437,6 +452,48 @@ const DashboardPage = ({ user, onLogout }) => {
           {/* TIMELINE VIEW */}
           <div className={`view-panel ${currentView==='timeline'?'active':''}`}>
             <div className="timeline-container">
+              {/* #04 (17b) Timeline toolbar — quarter lens + function chips +
+                  month legend. View-layer only; quarter chips drive the
+                  client-side column lens, function chips drive the EXISTING
+                  function filter. Desktop only — mobile keeps its toolbar. */}
+              {!isMobile && (
+                <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',padding:'10px 12px',marginBottom:12,borderRadius:16,background:'rgba(255,255,255,0.04)',border:'1px solid rgba(255,255,255,0.1)'}}>
+                  <div style={{display:'inline-flex',padding:3,gap:2,borderRadius:999,background:'rgba(255,255,255,0.05)',border:'1px solid rgba(255,255,255,0.12)'}}>
+                    {TL_QUARTERS.map(([val,label]) => {
+                      const on = tlQuarter === val;
+                      return (
+                        <button key={val} type="button" onClick={() => setTlQuarter(val)}
+                          style={{padding:'7px 16px',borderRadius:999,cursor:'pointer',fontFamily:'Inter,sans-serif',fontSize:13,fontWeight:on?700:600,
+                            background:on?'rgba(243,192,54,0.24)':'transparent',color:on?'var(--text,#fff)':'var(--text-light,rgba(255,255,255,0.6))',
+                            border:on?'1px solid rgba(243,192,54,0.6)':'1px solid transparent'}}>{label}</button>
+                      );
+                    })}
+                  </div>
+                  <div style={{display:'flex',gap:6,flexWrap:'wrap',flex:1}}>
+                    {FN_CHIPS.map(([code,color]) => {
+                      const on = filters.function === code;
+                      return (
+                        <button key={code} type="button"
+                          onClick={() => setFilters(f => ({...f, function: f.function === code ? 'all' : code}))}
+                          style={{height:34,padding:'0 12px',borderRadius:999,cursor:'pointer',fontFamily:'Inter,sans-serif',fontSize:12,fontWeight:700,display:'inline-flex',alignItems:'center',gap:6,
+                            background:on?`${color}33`:'transparent',color:on?'var(--text,#fff)':'var(--text-light,rgba(255,255,255,0.6))',
+                            border:on?`1px solid ${color}`:'1px solid rgba(255,255,255,0.12)'}}>
+                          <span style={{width:7,height:7,borderRadius:'50%',background:color}} />{code}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div style={{display:'flex',alignItems:'center',gap:14,fontSize:11.5,color:'var(--text-light)'}}>
+                    <span style={{fontWeight:700,color:'var(--text,#fff)'}}>Months:</span>
+                    {M_LEGEND.map(([label,t,bg,c]) => (
+                      <span key={label} style={{display:'flex',alignItems:'center',gap:6}}>
+                        <span style={{width:18,height:18,borderRadius:5,background:bg,color:c,fontSize:9.5,fontWeight:800,display:'flex',alignItems:'center',justifyContent:'center'}}>{t}</span>{label}
+                      </span>
+                    ))}
+                    <span style={{marginLeft:4}}>Showing {tlShown} of {allData.length} · current month highlighted</span>
+                  </div>
+                </div>
+              )}
               {['Activities/Programs/Projects','Maintenance Projects','Reports'].map(cat => {
                 const items = filteredData.filter(i => i.category === cat);
                 if (!items.length) return null;
@@ -488,34 +545,60 @@ const DashboardPage = ({ user, onLogout }) => {
                   );
                 }
 
-                {/* DESKTOP: Original table layout */}
+                {/* DESKTOP: #04 (17b) collapsible glass card + quarter lens +
+                    progress + current-month highlight. Rows/cells reuse the
+                    existing markup (owner-badge, status-icon, month markers)
+                    and getMonthDisplay — only the chrome + visible columns are
+                    new. tlQuarter defaults to 'all' → all 12 months, every
+                    activity, so the 2026 plan is byte-identical by default. */}
+                const vis = tlQuarter === 'all'
+                  ? items
+                  : items.filter(i => i.dueDates.some(d => tlMonths.includes(d)));
+                if (!vis.length) return null;
+                const doneN = vis.filter(i => i.status === 'Completed' || i.status === 'Completed Early').length;
+                const pct = vis.length ? Math.round((doneN / vis.length) * 100) : 0;
+                const catOpen = !collapsedCats[cat];
                 return (
-                  <div key={cat} className="category-section">
-                    <div className="category-header"><h3>{cat}</h3><span className="category-count">{items.length} items</span></div>
+                  <div key={cat} className="category-section" style={{marginBottom:14,borderRadius:16,overflow:'hidden',background:'rgba(255,255,255,0.04)',border:'1px solid rgba(255,255,255,0.1)'}}>
+                    <div onClick={() => setCollapsedCats(prev => ({...prev, [cat]: !prev[cat]}))}
+                      style={{display:'flex',alignItems:'center',gap:12,padding:'12px 18px',cursor:'pointer',borderBottom:catOpen?'1px solid rgba(255,255,255,0.08)':'none'}}>
+                      <span style={{fontSize:11,color:'var(--text-light)',transition:'transform 0.3s',transform:catOpen?'rotate(0)':'rotate(-90deg)'}}>▼</span>
+                      <h3 style={{margin:0,fontSize:15,fontWeight:700}}>{cat}</h3>
+                      <span className="category-count">{vis.length} items</span>
+                      <div style={{marginLeft:'auto',display:'flex',alignItems:'center',gap:10,fontSize:11.5,color:'var(--text-light)'}}>
+                        <span>{doneN} done</span>
+                        <div style={{width:120,height:6,borderRadius:3,background:'rgba(255,255,255,0.1)',overflow:'hidden'}}>
+                          <div style={{height:'100%',width:`${pct}%`,background:'#22c55e'}} />
+                        </div>
+                      </div>
+                    </div>
+                    {catOpen && (
                     <table className="timeline-table">
                       <thead><tr>
                         <th style={{width:30}}>#</th><th>Activity</th>
                         <th style={{width:60}}>Owner</th>
                         <th style={{width:60}}>Status</th>
-                        {months.map(m=><th key={m} className="month-col">{m}</th>)}
+                        {tlMonths.map(m=><th key={m} className="month-col" style={m===curMonth?{background:'rgba(243,192,54,0.14)',color:'#F3C036'}:{}}>{m}</th>)}
                       </tr></thead>
                       <tbody>
-                        {items.map((item, idx) => (
+                        {vis.map((item, idx) => (
                           <tr key={item.id}>
                             <td>{idx+1}</td>
                             <td className="activity-name">{item.activity}</td>
                             <td className="owner-cell"><span className={`owner-badge owner-${ownerClassMap[item.owner]||'all'}`}>{item.owner}</span></td>
                             <td className="status-cell"><span className={`status-icon status-${item.status.toLowerCase().replace(/\s+/g,'')}`} title={item.status}>{statusIcons[item.status]}</span></td>
-                            {months.map(m => {
+                            {tlMonths.map(m => {
                               const d = getMonthDisplay(item, m);
-                              if (!d) return <td key={m} className="month-cell"></td>;
-                              if (d.isIcon) return <td key={m} className="month-cell"><span className="month-status-icon">{d.icon}</span></td>;
-                              return <td key={m} className="month-cell"><span className="month-marker scheduled">{d.letter}</span></td>;
+                              const hl = m===curMonth ? {background:'rgba(243,192,54,0.06)'} : {};
+                              if (!d) return <td key={m} className="month-cell" style={hl}></td>;
+                              if (d.isIcon) return <td key={m} className="month-cell" style={hl}><span className="month-status-icon">{d.icon}</span></td>;
+                              return <td key={m} className="month-cell" style={hl}><span className="month-marker scheduled">{d.letter}</span></td>;
                             })}
                           </tr>
                         ))}
                       </tbody>
                     </table>
+                    )}
                   </div>
                 );
               })}
