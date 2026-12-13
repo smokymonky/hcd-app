@@ -592,8 +592,8 @@ const DashboardPage = ({ user, onLogout }) => {
                 const doneN = vis.filter(i => i.status === 'Completed' || i.status === 'Completed Early').length;
                 const pct = vis.length ? Math.round((doneN / vis.length) * 100) : 0;
                 const catOpen = !collapsedCats[cat];
-                const thBase = { padding:'0 8px', height:38, fontSize:11, fontWeight:700, letterSpacing:'0.04em', textTransform:'uppercase', color:'var(--text-light,rgba(255,255,255,0.6))', background:'rgba(255,255,255,0.05)', borderBottom:'2px solid rgba(255,255,255,0.1)' };
-                const tdBase = { height:42, fontSize:13, borderBottom:'1px solid rgba(255,255,255,0.06)', padding:'0 8px' };
+                const thBase = { padding:'0 6px', height:38, fontSize:11, fontWeight:700, letterSpacing:'0.04em', textTransform:'uppercase', color:'var(--text-light,rgba(255,255,255,0.6))', background:'rgba(255,255,255,0.05)', borderBottom:'2px solid rgba(255,255,255,0.1)' };
+                const tdBase = { height:42, fontSize:13, borderBottom:'1px solid rgba(255,255,255,0.06)', padding:'0 6px' };
                 return (
                   <div key={cat} className="category-section" style={{marginBottom:16,display:'flex',flexDirection:'column',gap:10}}>
                     {/* 17a category header pill (clickable → collapse) */}
@@ -610,11 +610,11 @@ const DashboardPage = ({ user, onLogout }) => {
                       </div>
                     </div>
                     {catOpen && (
-                    <div style={{borderRadius:12,overflowX:'auto',border:'1px solid rgba(255,255,255,0.1)',background:'var(--card-bg,rgba(255,255,255,0.03))'}}>
-                    <table style={{width:'100%',borderCollapse:'collapse',minWidth:760}}>
+                    <div style={{borderRadius:12,overflowX:'auto',alignSelf:'flex-start',maxWidth:'100%',border:'1px solid rgba(255,255,255,0.1)',background:'var(--card-bg,rgba(255,255,255,0.03))'}}>
+                    <table style={{borderCollapse:'collapse'}}>
                       <thead><tr>
                         <th style={{...thBase, width:40, textAlign:'left'}}>#</th>
-                        <th style={{...thBase, textAlign:'left'}}>Activity</th>
+                        <th style={{...thBase, textAlign:'left', maxWidth:340}}>Activity</th>
                         <th style={{...thBase, width:110, textAlign:'center'}}>Owner</th>
                         <th style={{...thBase, width:64, textAlign:'center'}}>Status</th>
                         {tlMonths.map(m=><th key={m} style={{...thBase, width:46, textAlign:'center', ...(m===curMonth?{background:'rgba(243,192,54,0.14)',color:'#F3C036'}:{})}}>{m}</th>)}
@@ -623,7 +623,7 @@ const DashboardPage = ({ user, onLogout }) => {
                         {vis.map((item, idx) => (
                           <tr key={item.id}>
                             <td style={{...tdBase, color:'var(--text-light,rgba(255,255,255,0.45))'}}>{idx+1}</td>
-                            <td style={{...tdBase, fontWeight:600, color:'var(--text,#fff)'}}>{item.activity}</td>
+                            <td title={item.activity} style={{...tdBase, fontWeight:600, color:'var(--text,#fff)', maxWidth:340, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{item.activity}</td>
                             <td style={{...tdBase, textAlign:'center'}}>
                               <span style={{display:'inline-block',padding:'4px 10px',borderRadius:20,fontSize:11,fontWeight:700,textTransform:'uppercase',whiteSpace:'nowrap',...ownerPill17(item.owner)}}>{item.owner}</span>
                             </td>
