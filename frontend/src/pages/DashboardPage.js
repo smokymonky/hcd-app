@@ -610,20 +610,20 @@ const DashboardPage = ({ user, onLogout }) => {
                       </div>
                     </div>
                     {catOpen && (
-                    <div style={{borderRadius:12,overflowX:'auto',alignSelf:'flex-start',maxWidth:'100%',border:'1px solid rgba(255,255,255,0.1)',background:'var(--card-bg,rgba(255,255,255,0.03))'}}>
-                    <table style={{borderCollapse:'collapse'}}>
+                    <div style={{borderRadius:12,overflowX:'auto',border:'1px solid rgba(255,255,255,0.1)',background:'var(--card-bg,rgba(255,255,255,0.03))'}}>
+                    <table style={{width:'100%',borderCollapse:'collapse',tableLayout:'fixed',minWidth:1000}}>
                       <thead><tr>
                         <th style={{...thBase, width:40, textAlign:'left'}}>#</th>
-                        <th style={{...thBase, textAlign:'left', maxWidth:340}}>Activity</th>
+                        <th style={{...thBase, textAlign:'left', width:300}}>Activity</th>
                         <th style={{...thBase, width:110, textAlign:'center'}}>Owner</th>
                         <th style={{...thBase, width:64, textAlign:'center'}}>Status</th>
-                        {tlMonths.map(m=><th key={m} style={{...thBase, width:46, textAlign:'center', ...(m===curMonth?{background:'rgba(243,192,54,0.14)',color:'#F3C036'}:{})}}>{m}</th>)}
+                        {tlMonths.map(m=><th key={m} style={{...thBase, textAlign:'center', ...(m===curMonth?{background:'rgba(243,192,54,0.14)',color:'#F3C036'}:{})}}>{m}</th>)}
                       </tr></thead>
                       <tbody>
                         {vis.map((item, idx) => (
                           <tr key={item.id}>
                             <td style={{...tdBase, color:'var(--text-light,rgba(255,255,255,0.45))'}}>{idx+1}</td>
-                            <td title={item.activity} style={{...tdBase, fontWeight:600, color:'var(--text,#fff)', maxWidth:340, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{item.activity}</td>
+                            <td title={item.activity} style={{...tdBase, fontWeight:600, color:'var(--text,#fff)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{item.activity}</td>
                             <td style={{...tdBase, textAlign:'center'}}>
                               <span style={{display:'inline-block',padding:'4px 10px',borderRadius:20,fontSize:11,fontWeight:700,textTransform:'uppercase',whiteSpace:'nowrap',...ownerPill17(item.owner)}}>{item.owner}</span>
                             </td>
