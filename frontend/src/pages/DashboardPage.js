@@ -464,11 +464,16 @@ const DashboardPage = ({ user, onLogout }) => {
       <div className="view-section">
         <div className="view-header">
           <div className="view-toggle">
+            {/* #06 Part B: show only Timeline + Dashboard. The Table / Cards /
+                Charts buttons are removed from the toggle, but their panels below
+                stay in place and dormant (Rule 2 add-only). Reversible — widen the
+                .filter() back to re-expose them. 'dashboard' is the new 5th view. */}
             {[{v:'timeline',label:'Timeline',d:'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z'},
               {v:'table',label:'Table',d:'M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z'},
               {v:'cards',label:'Cards',d:'M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z'},
-              {v:'charts',label:'Charts',d:'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z'}
-            ].filter(({v}) => !isMobile || v !== 'table').map(({v,label,d}) => (
+              {v:'charts',label:'Charts',d:'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z'},
+              {v:'dashboard',label:'Dashboard',d:'M4 4h7v7H4V4zm9 0h7v4h-7V4zm0 6h7v10h-7V10zM4 13h7v7H4v-7z'}
+            ].filter(({v}) => v === 'timeline' || v === 'dashboard').map(({v,label,d}) => (
               <button key={v} className={`view-btn ${currentView===v?'active':''}`} onClick={()=>setCurrentView(v)}>
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d={d}/></svg>
                 {label}
@@ -901,6 +906,239 @@ const DashboardPage = ({ user, onLogout }) => {
                     <div style={ttl}>🔴 Monthly Delays by Function</div>
                     <div style={sub}>How many month-level delays each function has per month</div>
                     <BarGroup data={fMDel} labels={months} colors={funcColors} legendLabels={funcNames} stacked/>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* DASHBOARD VIEW — #06 (design 18a "Functions first"). New 5th tab,
+              visible to everyone. Built to 18a, wired to REAL data: reads
+              filteredData/allData + each activity's monthStatus (month-level, via
+              the same getMS pattern the Charts view uses) and status. No new API
+              calls. Respects the existing filters + year selector (filteredData is
+              already year-scoped). Click a function row / month bar / item to jump
+              to the Timeline filtered. Dark-first; light via the saved theme;
+              responsive for mobile. Additive + reversible (Rule 2). */}
+          <div className={`view-panel ${currentView==='dashboard'?'active':''}`}>
+            {currentView==='dashboard' && (() => {
+              const light = theme === 'light';
+              const k = light ? {
+                text:'#1a1028', muted:'rgba(26,16,40,0.64)', faint:'rgba(26,16,40,0.45)', border:'rgba(26,16,40,0.10)', rowLine:'rgba(26,16,40,0.06)', card:'rgba(255,255,255,0.7)', goldInk:'#7a5a00', red:'#b91c1c', dueBar:'rgba(26,16,40,0.12)', doneBar:'rgba(16,150,110,0.55)', dlBar:'rgba(220,70,90,0.6)', doneInk:'#0f7a5a', dlInk:'#b4233c'
+              } : {
+                text:'#ffffff', muted:'rgba(255,255,255,0.64)', faint:'rgba(255,255,255,0.42)', border:'rgba(255,255,255,0.10)', rowLine:'rgba(255,255,255,0.06)', card:'rgba(255,255,255,0.04)', goldInk:'#F3C036', red:'#fca5a5', dueBar:'rgba(255,255,255,0.14)', doneBar:'rgba(94,214,170,0.55)', dlBar:'rgba(244,114,138,0.6)', doneInk:'#7ee0bb', dlInk:'#f9a3b4'
+              };
+              const fullMonths = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+              const curIdx = new Date().getMonth();
+              const curAbbr = months[curIdx], curLong = fullMonths[curIdx];
+              // Month-level status read — same pattern as the Charts view's getMS.
+              const getMS = (item, m) => { const ms = item.monthStatus || {}; const mi = months.indexOf(m); return ms[fullMonths[mi]] || ms[m] || ''; };
+              const isDone = s => s === 'Completed' || s === 'Completed Early';
+              const base = filteredData;
+              // Past-due month-level instances: (activity, month) pairs whose month
+              // is before the current month. Health / workload / category read these.
+              const inst = [];
+              base.forEach(d => (d.dueDates || []).forEach(m => { const mi = months.indexOf(m); if (mi < 0 || mi >= curIdx) return; const s = getMS(d, m); inst.push({ d, m, s, done: isDone(s), delayed: s === 'Delayed' }); }));
+              const dlN = inst.filter(i => i.delayed).length;
+              const doneN = inst.filter(i => i.done).length;
+              const dueN = inst.length;
+              const p = dueN ? doneN / dueN : 0;
+              const C = 263.9;
+              const state = p >= .9 ? 'On track' : p >= .75 ? 'Watch' : 'At risk';
+              const h = { pct: Math.round(p * 100) + '%', doneN, dueN, dlN, dash: (C * p).toFixed(1) + ' ' + C, state,
+                stBg: state === 'On track' ? 'rgba(34,197,94,.16)' : state === 'Watch' ? 'rgba(243,192,54,.2)' : 'rgba(239,68,68,.16)',
+                stC: state === 'On track' ? (light ? '#15803d' : '#86efac') : state === 'Watch' ? k.goldInk : k.red,
+                tiles: [
+                  { label:'Delayed items', v:dlN, of:dueN, c:'#ef4444', sub:'of ' + dueN + ' due items' },
+                  { label:'Due in ' + curLong, v: base.filter(d => (d.dueDates || []).includes(curAbbr)).length, of: base.length, c:'#F3C036', sub:'of ' + base.length + ' activities' },
+                  { label:'On hold', v: base.filter(d => d.status === 'On Hold').length, of: base.length, c:'#6b7280', sub:'of ' + base.length + ' activities' }
+                ].map(t => { const q = t.of ? t.v / t.of : 0; return { ...t, pct: Math.round(q * 100) + '%', dash: (251.3 * q).toFixed(1) + ' 251.3' }; })
+              };
+              const FN = [['OP','Operations','#22c55e'],['D&C','Development & Career','#3b82f6'],['T&A','Talent Acquisition','#f59e0b'],['OD','Organization Design','#a855f7'],['Com&Bn','Comp & Benefits','#ef4444'],['SBM','Strategy Business Mgmt','#06b6d4'],['ALL','Cross-Functional','#94a3b8']];
+              const OL = { OP:['#E8F5E9','#2E7D32'], 'D&C':['#E3F2FD','#1565C0'], 'T&A':['#FFF3E0','#E65100'], OD:['#F3E5F5','#7B1FA2'], 'Com&Bn':['#FFEBEE','#C62828'], SBM:['#E0F2F1','#00695C'], ALL:['#FFF8E1','#FF8F00'] };
+              const hx = (hh, a) => { const n = parseInt(hh.slice(1), 16); return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
+              const own = (o) => { const code = (o || '').split('/')[0].trim(); const f = FN.find(x => x[0] === code) || FN[6]; const l = OL[code] || OL.ALL; return light ? { oBg: l[0], oC: l[1] } : { oBg: hx(f[2], .2), oC: f[2] }; };
+              const byCode = code => base.filter(d => (d.owner || '').split('/')[0].trim() === code);
+              // Scorecard is activity-level and uses each activity's own status —
+              // the same definitions the summary cards use (done = Completed /
+              // Completed Early; in progress = Progressing; delayed = Delayed).
+              const fns = FN.map(([code, name]) => { const acts = byCode(code); const done = acts.filter(a => isDone(a.status)).length; const inprog = acts.filter(a => a.status === 'Progressing').length; const delayed = acts.filter(a => a.status === 'Delayed').length;
+                return { code, name, ...own(code), total: acts.length, done, inprog, delayed, dnC: done ? '#22c55e' : k.faint, ipC: inprog ? '#f59e0b' : k.faint, dlC: delayed ? '#ef4444' : k.faint }; });
+              const CATS = [['Activities/Programs/Projects','Programs/Projects'],['Maintenance Projects','Maintenance'],['Reports','Reports']];
+              const cats = CATS.map(([c, short]) => { const its = inst.filter(i => i.d.category === c); const dn = its.filter(i => i.done).length; const r = its.length ? dn / its.length : 0; return { name: c, short, n: base.filter(d => d.category === c).length, pct: its.length ? Math.round(r * 100) + '%' : '—', w: (r * 100) + '%' }; });
+              const maxM = Math.max(1, ...months.map(m => base.filter(d => (d.dueDates || []).includes(m)).length));
+              const maxBarPx = isMobile ? 70 : 110;
+              const work = months.map((m, mi) => { const due = base.filter(d => (d.dueDates || []).includes(m)); const dl = due.filter(d => getMS(d, m) === 'Delayed').length; const dn = due.filter(d => isDone(getMS(d, m))).length; const fu = due.length - dl - dn; const px = n => (n / maxM * maxBarPx); return { m, n: due.length, dn, dl, fu, hDone: px(dn), hDl: px(dl), hDue: px(fu), cur: mi === curIdx }; });
+              const attnAll = [
+                ...inst.filter(i => i.delayed).map(i => ({ d: i.d, why: 'Delayed in ' + i.m, tag: 'Delayed', c: '#ef4444' })),
+                ...base.filter(d => d.status === 'On Hold').map(d => ({ d, why: 'Paused', tag: 'On hold', c: '#9ca3af' })),
+                ...base.filter(d => !(d.dueDates && d.dueDates.length)).slice(0, 3).map(d => ({ d, why: 'No due month set', tag: 'TBD', c: k.goldInk }))
+              ].map(a => ({ activity: a.d.activity, owner: a.d.owner, why: a.why, tag: a.tag, c: a.c }));
+              const up = base.filter(d => (d.dueDates || []).includes(curAbbr)).map(d => ({ activity: d.activity, owner: d.owner }));
+              const attn4 = attnAll.slice(0, 4), attnCount = attnAll.length;
+              const up4 = up.slice(0, 4), upCount = up.length, upMore4 = Math.max(0, up.length - 4);
+              const wLegend = [{ label:'Done', c:k.doneBar }, { label:'Delayed', c:k.dlBar }, { label:'Still due', c:k.dueBar }];
+              // Jump-to-Timeline: reuse the existing filter/search/view setters.
+              const jumpFn = code => { setFilters(f => ({ ...f, function: code })); setCurrentView('timeline'); };
+              const jumpMonth = m => { setFilters(f => ({ ...f, month: m })); setCurrentView('timeline'); };
+              const jumpSearch = name => { setSearchQuery(name); setCurrentView('timeline'); };
+              const ringTxt = (fs) => ({ position:'absolute', inset:0, display:'flex', alignItems:'center', justifyContent:'center', fontSize:fs, fontWeight:800 });
+              const cardBase = { borderRadius:16, background:k.card, border:'1px solid ' + k.border };
+
+              const HEALTH = (
+                <div style={{ ...cardBase, padding:'16px 18px', display:'flex', alignItems:'center', gap:16 }}>
+                  <div style={{ position:'relative', width:76, height:76, flexShrink:0 }}>
+                    <svg width="76" height="76" viewBox="0 0 100 100"><circle cx="50" cy="50" r="42" fill="none" stroke={k.border} strokeWidth="10"/><circle cx="50" cy="50" r="42" fill="none" stroke="#7B5A99" strokeWidth="10" strokeLinecap="round" strokeDasharray={h.dash} transform="rotate(-90 50 50)"/></svg>
+                    <span style={ringTxt(17)}>{h.pct}</span>
+                  </div>
+                  <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                    <span style={{ fontSize:13, fontWeight:700 }}>Done to date</span>
+                    <span style={{ fontSize:12, color:k.muted }}>{h.doneN} of {h.dueN} due items</span>
+                    <span style={{ alignSelf:'flex-start', marginTop:2, padding:'2px 9px', borderRadius:999, background:h.stBg, color:h.stC, fontSize:11, fontWeight:700 }}>{h.state}</span>
+                  </div>
+                </div>
+              );
+              const TILES = h.tiles.map((t, i) => isMobile ? (
+                <div key={i} style={{ ...cardBase, padding:10, display:'flex', flexDirection:'column', alignItems:'center', gap:4, textAlign:'center' }}>
+                  <div style={{ position:'relative', width:44, height:44 }}>
+                    <svg width="44" height="44" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="none" stroke={k.border} strokeWidth="12"/><circle cx="50" cy="50" r="40" fill="none" stroke={t.c} strokeWidth="12" strokeLinecap="round" strokeDasharray={t.dash} transform="rotate(-90 50 50)"/></svg>
+                    <span style={ringTxt(10)}>{t.pct}</span>
+                  </div>
+                  <span style={{ fontSize:18, fontWeight:800, lineHeight:1 }}>{t.v}</span>
+                  <span style={{ fontSize:10, lineHeight:1.2, color:k.muted }}>{t.label}</span>
+                </div>
+              ) : (
+                <div key={i} style={{ ...cardBase, padding:'14px 16px', display:'flex', alignItems:'center', gap:10 }}>
+                  <div style={{ flex:1, display:'flex', flexDirection:'column', gap:6, minWidth:0 }}>
+                    <span style={{ display:'flex', alignItems:'center', gap:6, fontSize:12, fontWeight:600, color:k.muted }}><span style={{ width:8, height:8, borderRadius:'50%', background:t.c }}/>{t.label}</span>
+                    <span style={{ fontSize:28, fontWeight:800, letterSpacing:'-.8px', lineHeight:1 }}>{t.v}</span>
+                    <span style={{ fontSize:11.5, color:k.faint }}>{t.sub}</span>
+                  </div>
+                  <div style={{ position:'relative', width:54, height:54, flexShrink:0 }}>
+                    <svg width="54" height="54" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="none" stroke={k.border} strokeWidth="12"/><circle cx="50" cy="50" r="40" fill="none" stroke={t.c} strokeWidth="12" strokeLinecap="round" strokeDasharray={t.dash} transform="rotate(-90 50 50)"/></svg>
+                    <span style={ringTxt(13)}>{t.pct}</span>
+                  </div>
+                </div>
+              ));
+              const CATEGORY = (
+                <div style={{ ...cardBase, padding:'14px 16px', display:'flex', flexDirection:'column', gap:8 }}>
+                  <span style={{ fontSize:12, fontWeight:600, color:k.muted }}>By category</span>
+                  {cats.map(c => (
+                    <div key={c.name} style={{ display:'flex', flexDirection:'column', gap:3 }}>
+                      <span style={{ display:'flex', justifyContent:'space-between', gap:8, fontSize:11.5 }}>
+                        <span style={{ color:k.muted, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{c.short}</span>
+                        <b style={{ whiteSpace:'nowrap' }}>{c.n} · {c.pct}</b>
+                      </span>
+                      <span style={{ height:5, borderRadius:3, background:k.border, overflow:'hidden' }}><span style={{ display:'block', height:'100%', width:c.w, background:'#7B5A99' }}/></span>
+                    </div>
+                  ))}
+                </div>
+              );
+              const scPad = isMobile ? '10px 12px' : '12px 18px';
+              const scGap = isMobile ? 8 : 14;
+              const SCORECARD = (
+                <div style={{ ...cardBase, overflow:'hidden' }}>
+                  <div style={{ display:'flex', alignItems:'baseline', justifyContent:'space-between', padding:'14px 18px' }}>
+                    <span style={{ fontSize:15, fontWeight:700 }}>Function scorecard</span>
+                    <span style={{ fontSize:11.5, color:k.faint }}>Click a row to open its activities</span>
+                  </div>
+                  <div style={{ display:'grid', gridTemplateColumns:'minmax(0,1fr) repeat(4,minmax(0,1fr))', gap:scGap, padding:'8px ' + (isMobile ? '12px' : '18px'), fontSize:10.5, fontWeight:800, letterSpacing:'.06em', textTransform:'uppercase', color:k.faint, borderTop:'1px solid ' + k.rowLine, borderBottom:'1px solid ' + k.rowLine }}>
+                    <span>Function</span><span style={{ textAlign:'center' }}>Total</span><span style={{ textAlign:'center' }}>In prog.</span><span style={{ textAlign:'center' }}>Done</span><span style={{ textAlign:'center' }}>Delayed</span>
+                  </div>
+                  {fns.map(f => (
+                    <div key={f.code} onClick={() => jumpFn(f.code)} style={{ display:'grid', gridTemplateColumns:'minmax(0,1fr) repeat(4,minmax(0,1fr))', gap:scGap, alignItems:'center', padding:scPad, borderBottom:'1px solid ' + k.rowLine, cursor:'pointer' }}>
+                      <span style={{ justifySelf:'start', minWidth:56, textAlign:'center', padding:'4px 12px', borderRadius:20, background:f.oBg, color:f.oC, fontSize:12, fontWeight:700, textTransform:'uppercase' }}>{f.code}</span>
+                      <span style={{ textAlign:'center', fontSize:15, fontWeight:800 }}>{f.total}</span>
+                      <span style={{ textAlign:'center', fontSize:15, fontWeight:800, color:f.ipC }}>{f.inprog}</span>
+                      <span style={{ textAlign:'center', fontSize:15, fontWeight:800, color:f.dnC }}>{f.done}</span>
+                      <span style={{ textAlign:'center', fontSize:15, fontWeight:800, color:f.dlC }}>{f.delayed}</span>
+                    </div>
+                  ))}
+                </div>
+              );
+              const WORKLOAD = (
+                <div style={{ ...cardBase, padding:'16px 18px', display:'flex', flexDirection:'column', gap:12 }}>
+                  <div style={{ display:'flex', alignItems:'baseline', justifyContent:'space-between', flexWrap:'wrap', gap:6 }}>
+                    <span style={{ fontSize:15, fontWeight:700 }}>Monthly workload</span>
+                    <span style={{ display:'flex', gap:12, fontSize:11, color:k.muted }}>{wLegend.map(l => <span key={l.label} style={{ display:'flex', alignItems:'center', gap:5 }}><span style={{ width:9, height:9, borderRadius:3, background:l.c }}/>{l.label}</span>)}</span>
+                  </div>
+                  <div style={{ height:isMobile ? 110 : 150, display:'flex', alignItems:'flex-end', gap:isMobile ? 4 : 8, borderBottom:'1px solid ' + k.border }}>
+                    {work.map(w => (
+                      <div key={w.m} onClick={() => jumpMonth(w.m)} style={{ flex:1, height:'100%', display:'flex', flexDirection:'column', justifyContent:'flex-end', alignItems:'center', gap:3, cursor:'pointer' }}>
+                        <span style={{ display:'flex', gap:3, fontSize:10.5, fontWeight:800, whiteSpace:'nowrap' }}>
+                          {w.dn > 0 && <span style={{ color:k.doneInk }}>{w.dn}</span>}
+                          {w.dn > 0 && w.dl > 0 && <span style={{ color:k.faint }}>·</span>}
+                          {w.dl > 0 && <span style={{ color:k.dlInk }}>{w.dl}</span>}
+                          {w.dn === 0 && w.dl === 0 && w.fu > 0 && <span style={{ color:k.muted }}>{w.fu}</span>}
+                        </span>
+                        <div style={{ width:'100%', borderRadius:'6px 6px 2px 2px', overflow:'hidden', display:'flex', flexDirection:'column', gap:1, outline:w.cur ? ('2px solid ' + k.goldInk) : 'none', outlineOffset:2 }}>
+                          <span style={{ height:w.hDue + 'px', background:k.dueBar }}/>
+                          <span style={{ height:w.hDl + 'px', background:k.dlBar }}/>
+                          <span style={{ height:w.hDone + 'px', background:k.doneBar }}/>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ display:'flex', gap:isMobile ? 4 : 8 }}>
+                    {work.map(w => <span key={w.m} style={{ flex:1, textAlign:'center', fontSize:10.5, fontWeight:w.cur ? 800 : 600, color:w.cur ? k.goldInk : k.faint }}>{isMobile ? w.m.charAt(0) : w.m}</span>)}
+                  </div>
+                </div>
+              );
+              const ATTENTION = (
+                <div style={{ ...cardBase, padding:'16px 18px', display:'flex', flexDirection:'column', gap:6 }}>
+                  <div style={{ display:'flex', alignItems:'baseline', justifyContent:'space-between', paddingBottom:4 }}>
+                    <span style={{ fontSize:15, fontWeight:700 }}>Needs attention</span>
+                    <span style={{ padding:'1px 9px', borderRadius:999, background:'rgba(239,68,68,.14)', color:k.red, fontSize:11.5, fontWeight:700 }}>{attnCount}</span>
+                  </div>
+                  {attn4.map((a, i) => (
+                    <div key={i} onClick={() => jumpSearch(a.activity)} style={{ display:'grid', gridTemplateColumns:'8px minmax(0,1fr) auto', gap:10, alignItems:'center', padding:'8px 0', borderBottom:'1px solid ' + k.rowLine, cursor:'pointer' }}>
+                      <span style={{ width:8, height:8, borderRadius:'50%', background:a.c }}/>
+                      <span style={{ display:'flex', flexDirection:'column', gap:2, minWidth:0 }}>
+                        <span style={{ fontSize:12.5, fontWeight:600, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{a.activity}</span>
+                        <span style={{ fontSize:11, color:k.faint }}>{a.owner} · {a.why}</span>
+                      </span>
+                      <span style={{ fontSize:11, fontWeight:700, color:a.c }}>{a.tag}</span>
+                    </div>
+                  ))}
+                  {attnCount === 0 && <span style={{ fontSize:12, color:k.faint, padding:'8px 0' }}>Nothing needs attention.</span>}
+                </div>
+              );
+              const COMINGUP = (
+                <div style={{ ...cardBase, padding:'16px 18px', display:'flex', flexDirection:'column', gap:6 }}>
+                  <div style={{ display:'flex', alignItems:'baseline', justifyContent:'space-between', paddingBottom:4 }}>
+                    <span style={{ fontSize:15, fontWeight:700 }}>Coming up</span>
+                    <span style={{ padding:'1px 9px', borderRadius:999, background:'rgba(243,192,54,.18)', color:k.goldInk, fontSize:11.5, fontWeight:700 }}>{upCount} in {curAbbr}</span>
+                  </div>
+                  {up4.map((u, i) => (
+                    <div key={i} onClick={() => jumpSearch(u.activity)} style={{ display:'grid', gridTemplateColumns:'36px minmax(0,1fr)', gap:10, alignItems:'center', padding:'8px 0', borderBottom:'1px solid ' + k.rowLine, cursor:'pointer' }}>
+                      <span style={{ height:24, borderRadius:6, background:k.dueBar, fontSize:10, fontWeight:800, display:'flex', alignItems:'center', justifyContent:'center' }}>{curAbbr}</span>
+                      <span style={{ display:'flex', flexDirection:'column', gap:2, minWidth:0 }}>
+                        <span style={{ fontSize:12.5, fontWeight:600, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{u.activity}</span>
+                        <span style={{ fontSize:11, color:k.faint }}>{u.owner}</span>
+                      </span>
+                    </div>
+                  ))}
+                  {upMore4 > 0 && <span onClick={() => jumpMonth(curAbbr)} style={{ paddingTop:4, fontSize:12, fontWeight:700, color:k.goldInk, cursor:'pointer' }}>+{upMore4} more →</span>}
+                  {upCount === 0 && <span style={{ fontSize:12, color:k.faint, padding:'8px 0' }}>Nothing due in {curAbbr}.</span>}
+                </div>
+              );
+
+              return (
+                <div style={{ display:'flex', flexDirection:'column', gap:14, color:k.text }}>
+                  {isMobile ? (
+                    <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
+                      {HEALTH}
+                      <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:8 }}>{TILES}</div>
+                      {CATEGORY}
+                    </div>
+                  ) : (
+                    <div style={{ display:'grid', gridTemplateColumns:'1.05fr 1fr 1fr 1fr 1.35fr', gap:12 }}>
+                      {HEALTH}{TILES}{CATEGORY}
+                    </div>
+                  )}
+                  {SCORECARD}
+                  <div style={{ display:'grid', gridTemplateColumns:isMobile ? '1fr' : '1.35fr 1fr 1fr', gap:12 }}>
+                    {WORKLOAD}{ATTENTION}{COMINGUP}
                   </div>
                 </div>
               );
