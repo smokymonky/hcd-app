@@ -497,7 +497,9 @@ const DashboardPage = ({ user, onLogout }) => {
       {/* ===== SUMMARY CARDS ===== */}
       {/* #04 (17a): desktop keeps all 6; mobile shows 4 (Total, In Progress,
           Completed, Delayed) per the 17a mobile layout. Same onClick/filter. */}
-      <div className="summary-cards">
+      {/* #04 (17a) mobile: compact 2×2 glass cards (desktop .summary-cards CSS is
+          untouched — the grid override + inline cards apply only when isMobile). */}
+      <div className="summary-cards" style={isMobile ? {display:'grid',gridTemplateColumns:'repeat(2,1fr)',gap:8} : undefined}>
         {(() => { const _cards = [
           { key:'total', cls:'card-total', val:total, label:'Total Activities', icon:<path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/> },
           { key:'Completed', cls:'card-completed', val:completed, label:'Completed', icon:<path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/> },
@@ -505,13 +507,30 @@ const DashboardPage = ({ user, onLogout }) => {
           { key:'Delayed', cls:'card-delayed', val:delayed, label:'Delayed', icon:<path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/> },
           { key:'upcoming', cls:'card-upcoming', val:upcoming, label:'Upcoming (30 days)', icon:<path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/> },
           { key:'On Hold', cls:'card-onhold', val:onhold, label:'On Hold', icon:<path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"/> },
-        ]; return isMobile ? [_cards[0], _cards[2], _cards[1], _cards[3]] : _cards; })().map(c => (
-          <div key={c.key} className={`summary-card ${c.cls} ${activeCard===c.key?'active':''}`} onClick={()=>filterByCard(c.key)}>
-            <div className="card-icon"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">{c.icon}</svg></div>
-            <div className="card-value">{c.val}</div>
-            <div className="card-label">{c.label}</div>
-          </div>
-        ))}
+        ]; return isMobile ? [_cards[0], _cards[2], _cards[1], _cards[3]] : _cards; })().map(c => {
+          if (isMobile) {
+            const col = ({ total:'#a855f7', Progressing:'#f59e0b', Completed:'#22c55e', Delayed:'#ef4444' })[c.key] || '#a855f7';
+            const on = activeCard === c.key;
+            return (
+              <div key={c.key} onClick={() => filterByCard(c.key)} style={{display:'flex',flexDirection:'column',gap:6,padding:12,borderRadius:14,cursor:'pointer',background:on?'rgba(255,255,255,0.1)':'rgba(255,255,255,0.06)',border:on?`1px solid ${col}`:'1px solid rgba(255,255,255,0.12)'}}>
+                <div style={{display:'flex',alignItems:'center',justifyContent:'space-between'}}>
+                  <div style={{width:26,height:26,borderRadius:8,background:hexA17(col,0.2),display:'flex',alignItems:'center',justifyContent:'center'}}>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" viewBox="0 0 24 24" stroke={col}>{c.icon}</svg>
+                  </div>
+                  <span style={{fontSize:20,fontWeight:800}}>{c.val}</span>
+                </div>
+                <span style={{fontSize:10.5,color:'var(--text-light,rgba(255,255,255,0.6))'}}>{c.label}</span>
+              </div>
+            );
+          }
+          return (
+            <div key={c.key} className={`summary-card ${c.cls} ${activeCard===c.key?'active':''}`} onClick={()=>filterByCard(c.key)}>
+              <div className="card-icon"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">{c.icon}</svg></div>
+              <div className="card-value">{c.val}</div>
+              <div className="card-label">{c.label}</div>
+            </div>
+          );
+        })}
       </div>
 
       {/* ===== STATUS LEGEND ===== (desktop only; hidden on mobile per 17a) */}
