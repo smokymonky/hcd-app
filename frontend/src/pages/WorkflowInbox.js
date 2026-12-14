@@ -124,7 +124,6 @@ export default function WorkflowInbox({ user, onLogout }) {
     if (selectedId == null || !Array.isArray(rows)) return;
     const row = rows.find((r) => r.id === selectedId);
     if (row && history[selectedId] === undefined) loadHistory(row);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, rows]);
 
   function openRow(row) {
