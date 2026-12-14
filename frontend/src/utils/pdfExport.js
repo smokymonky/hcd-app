@@ -105,6 +105,32 @@ export async function exportToPDF(monthFilter, dataFromDashboard, year) {
     if(idx<sItems.length-1){doc.setTextColor(...C.LIGHT_PURPLE);doc.text(' | ',sX,sY+1);sX+=doc.getTextWidth(' | ')+1;}
   });
 
+  // Month-cell legend (design 7a) — a right-aligned key, on the same stats row,
+  // for the month squares drawn below: Due (gold "M"), Completed (green check),
+  // Delayed (red "!"), Completed early (purple check). Presentation only — it
+  // reads nothing from the data and does not affect any exported value. Uses the
+  // same C.* colours as the cells so the key and the cells always agree.
+  const legendItems=[
+    {sym:'M',    label:'Due',             bg:C.GOLD,            fg:C.PRIMARY_PURPLE},
+    {sym:'check',label:'Completed',       bg:C.COMPLETED,       fg:C.WHITE},
+    {sym:'!',    label:'Delayed',         bg:C.DELAYED,         fg:C.WHITE},
+    {sym:'check',label:'Completed early', bg:C.COMPLETED_EARLY, fg:C.WHITE}
+  ];
+  const lgCW=4.4,lgCH=3.0,lgChipGap=1.2,lgItemGap=3.2;
+  doc.setFontSize(7); doc.setFont('helvetica','bold');
+  let lgW=0;
+  legendItems.forEach((lg,i)=>{ lgW+=lgCW+lgChipGap+doc.getTextWidth(lg.label); if(i<legendItems.length-1)lgW+=lgItemGap; });
+  let lgX=pageWidth-7-lgW;
+  legendItems.forEach((lg)=>{
+    const chipY=sY-lgCH/2+0.2;
+    doc.setFillColor(...lg.bg); doc.roundedRect(lgX,chipY,lgCW,lgCH,0.6,0.6,'F');
+    if(lg.sym==='check'){ drawCheckmark(doc,lgX+lgCW/2,sY+0.2,1.5,lg.fg); }
+    else { doc.setTextColor(...lg.fg); doc.setFontSize(6); doc.setFont('helvetica','bold'); doc.text(lg.sym,lgX+lgCW/2,sY+1,{align:'center'}); }
+    doc.setFontSize(7); doc.setFont('helvetica','bold'); doc.setTextColor(...C.WHITE);
+    doc.text(lg.label,lgX+lgCW+lgChipGap,sY+1);
+    lgX+=lgCW+lgChipGap+doc.getTextWidth(lg.label)+lgItemGap;
+  });
+
   // Table
   const tX=L.tableX,tW=L.tableWidth;
   let cY=L.firstCategoryTop;
