@@ -557,11 +557,15 @@ const DashboardPage = ({ user, onLogout }) => {
                                   <div style={{flex:1}}>
                                     <div style={{fontSize:13,fontWeight:600,color:'var(--text)',lineHeight:1.3}}>{idx+1}. {item.activity}</div>
                                     <div style={{display:'flex',alignItems:'center',gap:8,marginTop:6}}>
-                                      <span className={`owner-badge owner-${ownerClassMap[item.owner]||'all'}`} style={{fontSize:10,padding:'2px 8px'}}>{item.owner}</span>
+                                      {/* #04 (17a) mobile: colored owner pill — same helper as desktop */}
+                                      <span style={{display:'inline-block',padding:'3px 9px',borderRadius:20,fontSize:10,fontWeight:700,textTransform:'uppercase',whiteSpace:'nowrap',...ownerPill17(item.owner)}}>{item.owner}</span>
                                       <span style={{fontSize:11,color:'var(--text-light)'}}>{item.status}</span>
                                     </div>
                                   </div>
-                                  <span className={`status-icon status-${item.status.toLowerCase().replace(/\s+/g,'')}`} style={{fontSize:18}}>{statusIcons[item.status]}</span>
+                                  {/* #04 (17a) mobile: round status icon — same statusDot17 + SI17 as desktop */}
+                                  <span title={item.status} style={{display:'inline-flex',width:26,height:26,borderRadius:'50%',alignItems:'center',justifyContent:'center',flexShrink:0,...statusDot17(item.status)}}>
+                                    <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.4"><path strokeLinecap="round" strokeLinejoin="round" d={SI17[item.status]||''}/></svg>
+                                  </span>
                                 </div>
                                 {item.dueDates && item.dueDates.length > 0 && (
                                   <div style={{display:'flex',flexWrap:'wrap',gap:3,marginTop:8}}>
