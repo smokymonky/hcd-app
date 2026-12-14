@@ -87,6 +87,7 @@ const DashboardPage = ({ user, onLogout }) => {
   const [apiError, setApiError] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [collapsedCats, setCollapsedCats] = useState({});
+  const [menuOpen, setMenuOpen] = useState(false); // mobile header avatar menu (presentation only)
   // #04 (17b) VIEW-LAYER ONLY: Timeline quarter lens (Year/Q1–Q4). Default
   // 'all' → 12 columns + every activity renders (byte-identical to today). It
   // never touches data/API/CRUD/PDF — only which month columns the Timeline
@@ -331,6 +332,65 @@ const DashboardPage = ({ user, onLogout }) => {
   return (
     <div className="dashboard-container">
       {/* ===== HEADER ===== */}
+      {/* Mobile-only compact header (17a mobile mock). Desktop header below is
+          unchanged, just gated to !isMobile. Presentation only — reuses the same
+          handlers (year switch, theme, exportToPDF, Admin nav, logout). */}
+      {isMobile && (
+        <div style={{position:'relative', background:'#1a1028', color:'#fff', borderRadius:16, padding:'14px 16px 16px', marginBottom:12, display:'flex', flexDirection:'column', gap:12}}>
+          {/* Row 1: back · ANNUAL PLAN · avatar menu */}
+          <div style={{display:'flex', alignItems:'center', justifyContent:'space-between'}}>
+            <button type="button" onClick={() => navigate('/hub')} aria-label="Back to Hub" style={{width:40,height:40,borderRadius:12,border:'1px solid rgba(255,255,255,0.16)',background:'transparent',color:'#fff',fontSize:20,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}}>‹</button>
+            <span style={{fontSize:12,fontWeight:700,letterSpacing:'.12em',color:'rgba(255,255,255,0.6)'}}>ANNUAL PLAN</span>
+            <div style={{position:'relative'}}>
+              <button type="button" onClick={() => setMenuOpen(o => !o)} aria-label="Account menu" style={{width:40,height:40,borderRadius:12,background:'#F3C036',color:'#1a1028',fontWeight:800,fontSize:13,border:'none',cursor:'pointer'}}>
+                {((user?.name || user?.email || 'U').trim().split(/\s+/).map(w => w[0]).slice(0,2).join('').toUpperCase()) || 'U'}
+              </button>
+              {menuOpen && (
+                <div style={{position:'absolute',top:46,right:0,zIndex:30,minWidth:190,background:'#2d1f42',border:'1px solid rgba(255,255,255,0.14)',borderRadius:12,boxShadow:'0 12px 32px rgba(0,0,0,0.45)',padding:12,display:'flex',flexDirection:'column',gap:8}}>
+                  <div style={{fontSize:13,fontWeight:700}}>{user?.name || user?.email || 'User'}</div>
+                  {user?.role && <div style={{fontSize:11,color:'rgba(255,255,255,0.6)'}}>{user.role}</div>}
+                  {canExportPDF && (
+                    <button type="button" onClick={() => { setMenuOpen(false); navigate('/admin'); }} style={{marginTop:4,padding:'8px 12px',background:'rgba(255,255,255,0.06)',border:'1px solid rgba(255,255,255,0.18)',borderRadius:8,color:'#fff',fontSize:13,fontWeight:600,cursor:'pointer',fontFamily:'inherit',textAlign:'left'}}>Admin</button>
+                  )}
+                  <button type="button" onClick={() => { localStorage.removeItem('hcd_token'); localStorage.removeItem('hcd_user'); localStorage.removeItem('hcd_permissions'); if(onLogout) onLogout(); navigate('/login'); }} style={{padding:'8px 12px',background:'rgba(239,68,68,0.12)',border:'1px solid rgba(239,68,68,0.35)',borderRadius:8,color:'#fca5a5',fontSize:13,fontWeight:600,cursor:'pointer',fontFamily:'inherit',textAlign:'left'}}>Logout</button>
+                </div>
+              )}
+            </div>
+          </div>
+          {/* Row 2: brand · theme toggle · Export PDF */}
+          <div style={{display:'flex', alignItems:'center', justifyContent:'space-between'}}>
+            <div style={{display:'flex', flexDirection:'column', gap:1}}>
+              <span style={{fontSize:15,fontWeight:600}}>Abdul Latif Jameel</span>
+              <span style={{fontSize:10,fontWeight:600,letterSpacing:'.16em',color:'rgba(255,255,255,0.55)'}}>FINANCE</span>
+            </div>
+            <div style={{display:'flex', alignItems:'center', gap:8}}>
+              <button type="button" onClick={() => setTheme(t => t === 'dark' ? 'light' : 'dark')} aria-label="Toggle theme" style={{width:40,height:40,borderRadius:12,background:'rgba(255,255,255,0.08)',border:'1px solid rgba(255,255,255,0.16)',cursor:'pointer',fontSize:16}}>{theme === 'dark' ? '🌙' : '☀️'}</button>
+              {canExportPDF && (
+                <button type="button" onClick={() => exportToPDF(filters.month, allData, selectedYear)} aria-label="Export PDF" title="Export PDF" style={{width:40,height:40,borderRadius:12,background:'rgba(243,192,54,0.22)',border:'1px solid rgba(243,192,54,0.6)',color:'#F3C036',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}}>
+                  <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3M17 21H7a2 2 0 01-2-2V5a2 2 0 012-2h5.6L19 9.4V19a2 2 0 01-2 2z"/></svg>
+                </button>
+              )}
+            </div>
+          </div>
+          {/* Row 3: year title + activity count, then year switch (multi-year live) */}
+          <div style={{display:'flex', alignItems:'baseline', justifyContent:'space-between', gap:10}}>
+            <span style={{fontSize:24,fontWeight:700,letterSpacing:'-0.4px'}}>{selectedYear} Plan</span>
+            <span style={{fontSize:12,color:'#F3C036',fontWeight:700,whiteSpace:'nowrap'}}>{allData.length} activities</span>
+          </div>
+          <div style={{display:'flex', alignItems:'center', gap:6, flexWrap:'wrap'}}>
+            {years.map((y) => {
+              const sel = y === selectedYear;
+              return (
+                <button key={y} type="button" onClick={() => setSelectedYear(y)} title={String(y)}
+                  style={{padding:'4px 12px',borderRadius:7,cursor:'pointer',fontFamily:'Inter, sans-serif',fontSize:12,fontWeight:700,
+                    background: sel ? '#F3C036' : 'rgba(255,255,255,0.05)', color: sel ? '#1a1028' : 'rgba(255,255,255,0.6)',
+                    border: sel ? '1px solid #F3C036' : '1px solid rgba(255,255,255,0.12)'}}>{y}</button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {!isMobile && (
       <header className="header">
         <div className="header-left">
           <div className="header-logo">
@@ -388,6 +448,7 @@ const DashboardPage = ({ user, onLogout }) => {
           </div>
         </div>
       </header>
+      )}
 
       {/* ===== FILTERS ===== */}
       {isMobile && (
@@ -453,12 +514,14 @@ const DashboardPage = ({ user, onLogout }) => {
         ))}
       </div>
 
-      {/* ===== STATUS LEGEND ===== */}
+      {/* ===== STATUS LEGEND ===== (desktop only; hidden on mobile per 17a) */}
+      {!isMobile && (
       <div className="status-legend">
         {Object.entries(statusIcons).map(([s, icon]) => (
           <div key={s} className="legend-item"><span className="legend-icon">{icon}</span><span>{s}</span></div>
         ))}
       </div>
+      )}
 
       {/* ===== VIEW SECTION ===== */}
       <div className="view-section">
