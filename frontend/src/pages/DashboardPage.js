@@ -364,7 +364,9 @@ const DashboardPage = ({ user, onLogout }) => {
               <span style={{fontSize:10,fontWeight:600,letterSpacing:'.16em',color:'rgba(255,255,255,0.55)'}}>FINANCE</span>
             </div>
             <div style={{display:'flex', alignItems:'center', gap:8}}>
-              <button type="button" onClick={() => setTheme(t => t === 'dark' ? 'light' : 'dark')} aria-label="Toggle theme" style={{width:40,height:40,borderRadius:12,background:'rgba(255,255,255,0.08)',border:'1px solid rgba(255,255,255,0.16)',cursor:'pointer',fontSize:16}}>{theme === 'dark' ? '🌙' : '☀️'}</button>
+              <button type="button" onClick={() => setTheme(t => t === 'dark' ? 'light' : 'dark')} aria-label="Toggle theme" style={{width:40,height:40,borderRadius:12,background:'rgba(255,255,255,0.08)',border:'1px solid rgba(255,255,255,0.16)',color:'#fff',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}}>
+                <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d={theme === 'dark' ? 'M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z' : 'M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z'}/></svg>
+              </button>
               {canExportPDF && (
                 <button type="button" onClick={() => exportToPDF(filters.month, allData, selectedYear)} aria-label="Export PDF" title="Export PDF" style={{width:40,height:40,borderRadius:12,background:'rgba(243,192,54,0.22)',border:'1px solid rgba(243,192,54,0.6)',color:'#F3C036',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}}>
                   <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3M17 21H7a2 2 0 01-2-2V5a2 2 0 012-2h5.6L19 9.4V19a2 2 0 01-2 2z"/></svg>
@@ -452,8 +454,8 @@ const DashboardPage = ({ user, onLogout }) => {
 
       {/* ===== FILTERS ===== */}
       {isMobile && (
-        <button onClick={() => setCollapsedCats(prev => ({...prev, _filters: !prev._filters}))} style={{width:'100%',padding:'12px',background:'var(--card-bg)',border:'1px solid var(--border)',borderRadius:10,color:'var(--text)',fontSize:14,fontWeight:600,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:collapsedCats._filters ? 0 : 8}}>
-          <span>🔍 Filters</span>
+        <button onClick={() => setCollapsedCats(prev => ({...prev, _filters: !prev._filters}))} style={{width:'100%',padding:'12px',background:'var(--glass-bg)',border:'1px solid var(--glass-border)',borderRadius:14,color:'var(--text-primary)',fontSize:14,fontWeight:600,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:collapsedCats._filters ? 0 : 8}}>
+          <span>Filters</span>
           <span style={{transition:'transform 0.3s',transform:collapsedCats._filters?'rotate(-90deg)':'rotate(0)'}}>▼</span>
         </button>
       )}
@@ -634,7 +636,7 @@ const DashboardPage = ({ user, onLogout }) => {
                             const ms = item.monthStatus || {};
                             const short3 = {'January':'Jan','February':'Feb','March':'Mar','April':'Apr','May':'May','June':'Jun','July':'Jul','August':'Aug','September':'Sep','October':'Oct','November':'Nov','December':'Dec'};
                             return (
-                              <div key={item.id} style={{background:'var(--card-bg)',border:'1px solid var(--border)',borderRadius:10,padding:'12px 14px'}}>
+                              <div key={item.id} style={{background:'var(--glass-bg)',border:'1px solid var(--glass-border)',borderRadius:14,padding:'12px 14px'}}>
                                 <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:8}}>
                                   <div style={{flex:1}}>
                                     <div style={{fontSize:13,fontWeight:600,color:'var(--text)',lineHeight:1.3}}>{idx+1}. {item.activity}</div>
@@ -857,7 +859,7 @@ const DashboardPage = ({ user, onLogout }) => {
                 return c;
               }));
 
-              const box = {background:'var(--card-bg)',border:'1px solid var(--border)',borderRadius:16,padding:isMobile?'16px':'28px',marginBottom:24,boxShadow:'0 4px 24px rgba(0,0,0,0.2)'};
+              const box = {background:'var(--glass-bg)',border:'1px solid var(--glass-border)',borderRadius:16,padding:isMobile?'16px':'28px',marginBottom:24,boxShadow:'0 4px 24px rgba(0,0,0,0.2)'};
               const ttl = {color:'var(--text)',fontSize:17,fontWeight:700,marginBottom:4,display:'flex',alignItems:'center',gap:8};
               const sub = {color:'var(--text-light)',fontSize:12,marginBottom:16};
 
